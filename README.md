@@ -15,7 +15,7 @@ AI-powered professional resume builder, ATS optimizer, job discovery & matching 
 ```bash
 npm install
 cp .env.example .env
-# Add your free GEMINI_API_KEY in .env
+# Add your free GOOGLE_GENAI_API_KEY in .env
 npm run dev
 ```
 
@@ -30,7 +30,7 @@ Open `http://localhost:3000`.
    - Build Command: `npx vite build`
    - Output Directory: `dist`
 3. **Add Environment Variables in Vercel Project Settings**:
-   - `GEMINI_API_KEY` *(required — get a free key from Google AI Studio)*
+   - `GOOGLE_GENAI_API_KEY` *(required — get a free key from Google AI Studio)*
    - `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` *(optional — skip to use built-in free job feeds)*
    - `ANDROID_PACKAGE_NAME` / `ANDROID_SHA256_FINGERPRINTS` *(optional — only if wrapping an Android TWA later)*
 4. **Firebase Authorized Domains**:

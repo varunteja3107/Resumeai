@@ -71,9 +71,11 @@ function aiRateLimiter(req: express.Request, res: express.Response, next: expres
 app.use('/api/ai', aiRateLimiter);
 
 function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GOOGLE_GENAI_API_KEY || '').trim();
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
+    throw new Error(
+      'GOOGLE_GENAI_API_KEY is not configured on the server. Set GOOGLE_GENAI_API_KEY in Settings > Secrets or your hosting environment variables.'
+    );
   }
   return new GoogleGenAI({
     apiKey,
@@ -169,7 +171,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     service: 'resumify-ai',
-    aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    aiConfigured: Boolean((process.env.GOOGLE_GENAI_API_KEY || '').trim()),
   });
 });
 
