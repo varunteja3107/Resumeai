@@ -1,0 +1,6 @@
+{
+  "name": "Resumify AI",
+  "description": "AI-powered professional resume builder, ATS optimizer, job matcher, and cover letter studio for Web, iOS, and Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

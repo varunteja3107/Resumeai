@@ -1,0 +1,226 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated Resumify AI user profile and saved template preferences.",
+      "type": "object",
+      "properties": {
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "profile_image": { "type": "string", "maxLength": 500 },
+        "saved_templates": { "type": "array", "description": "Max 30 template IDs" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["user_id", "name", "email", "created_at", "updated_at"]
+    },
+    "CareerProfile": {
+      "title": "CareerProfile",
+      "description": "Structured career background extracted from LinkedIn, uploaded resumes, or user input.",
+      "type": "object",
+      "properties": {
+        "profile_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "linkedin_url": { "type": "string", "maxLength": 300 },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "headline": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "career_preference": { "type": "string", "maxLength": 80 },
+        "experience_level": { "type": "string", "maxLength": 60 },
+        "target_role": { "type": "string", "maxLength": 120 },
+        "education": { "type": "array" },
+        "experience": { "type": "array" },
+        "skills": { "type": "array" },
+        "projects": { "type": "array" },
+        "certifications": { "type": "array" },
+        "achievements": { "type": "array" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["profile_id", "user_id", "education", "experience", "skills", "projects", "certifications", "created_at", "updated_at"]
+    },
+    "Resume": {
+      "title": "Resume",
+      "description": "Private user resume document with structured sections, template, and ATS scoring.",
+      "type": "object",
+      "properties": {
+        "resume_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "resume_version_type": { "type": "string", "maxLength": 60 },
+        "template_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_content": { "type": "object" },
+        "ats_score": { "type": "number" },
+        "score_breakdown": { "type": "object" },
+        "is_public": { "type": "boolean" },
+        "share_slug": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["resume_id", "user_id", "resume_title", "template_id", "resume_content", "is_public", "created_at", "updated_at"]
+    },
+    "SharedResume": {
+      "title": "SharedResume",
+      "description": "Explicitly published read-only resume snapshot accessible via public share link.",
+      "type": "object",
+      "properties": {
+        "share_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "template_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_content": { "type": "object" },
+        "is_active": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["share_id", "resume_id", "user_id", "resume_title", "template_id", "resume_content", "is_active", "created_at", "updated_at"]
+    },
+    "Portfolio": {
+      "title": "Portfolio",
+      "description": "Generated personal portfolio website hosted at a custom public slug.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "theme": { "type": "string", "maxLength": 40 },
+        "accent_color": { "type": "string", "maxLength": 20 },
+        "custom_headline": { "type": "string", "maxLength": 200 },
+        "custom_bio": { "type": "string", "maxLength": 4000 },
+        "show_experience": { "type": "boolean" },
+        "show_education": { "type": "boolean" },
+        "show_skills": { "type": "boolean" },
+        "show_projects": { "type": "boolean" },
+        "show_contact_form": { "type": "boolean" },
+        "portfolio_data": { "type": "object" },
+        "is_published": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "user_id", "resume_id", "theme", "accent_color", "portfolio_data", "is_published", "created_at", "updated_at"]
+    },
+    "PortfolioMessage": {
+      "title": "PortfolioMessage",
+      "description": "Contact inquiry sent from a hosted personal portfolio website.",
+      "type": "object",
+      "properties": {
+        "message_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "portfolio_slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "owner_uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sender_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sender_email": { "type": "string", "format": "email", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["message_id", "portfolio_slug", "owner_uid", "sender_name", "sender_email", "message", "created_at"]
+    },
+    "Template": {
+      "title": "Template",
+      "description": "Resume template catalog entry.",
+      "type": "object",
+      "properties": {
+        "template_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "template_name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "preview_image": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["template_id", "template_name", "category"]
+    },
+    "JobMatch": {
+      "title": "JobMatch",
+      "description": "Job description match analysis against a user resume.",
+      "type": "object",
+      "properties": {
+        "match_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "job_title": { "type": "string", "maxLength": 160 },
+        "company_name": { "type": "string", "maxLength": 160 },
+        "job_description": { "type": "string", "minLength": 1, "maxLength": 15000 },
+        "match_score": { "type": "number" },
+        "matching_skills": { "type": "array" },
+        "missing_keywords": { "type": "array" },
+        "recommendations": { "type": "array" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["match_id", "user_id", "resume_id", "job_description", "match_score", "missing_keywords", "created_at"]
+    },
+    "CoverLetter": {
+      "title": "CoverLetter",
+      "description": "AI-generated tailored cover letter belonging to a user.",
+      "type": "object",
+      "properties": {
+        "letter_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resume_id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "target_role": { "type": "string", "maxLength": 160 },
+        "company_name": { "type": "string", "maxLength": 160 },
+        "tone": { "type": "string", "maxLength": 40 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["letter_id", "user_id", "title", "content", "created_at", "updated_at"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "User workspace activity event for dashboard history.",
+      "type": "object",
+      "properties": {
+        "activity_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action_type": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "detail": { "type": "string", "maxLength": 300 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["activity_id", "user_id", "action_type", "title", "created_at"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profile and saved template IDs."
+    },
+    "/career_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CareerProfile" },
+      "description": "User career profile structured from onboarding and resume imports."
+    },
+    "/resumes/{resumeId}": {
+      "schema": { "$ref": "#/entities/Resume" },
+      "description": "Private user resume versions."
+    },
+    "/shared_resumes/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedResume" },
+      "description": "Publicly shared resume snapshots explicitly enabled by owners."
+    },
+    "/portfolios/{slug}": {
+      "schema": { "$ref": "#/entities/Portfolio" },
+      "description": "Hosted personal portfolio websites keyed by custom public slug."
+    },
+    "/portfolio_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/PortfolioMessage" },
+      "description": "Contact inquiries submitted via hosted portfolio websites."
+    },
+    "/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/Template" },
+      "description": "Resume template definitions."
+    },
+    "/job_matches/{matchId}": {
+      "schema": { "$ref": "#/entities/JobMatch" },
+      "description": "Job description match reports."
+    },
+    "/cover_letters/{letterId}": {
+      "schema": { "$ref": "#/entities/CoverLetter" },
+      "description": "Generated cover letters."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "User recent activity log."
+    }
+  }
+}
