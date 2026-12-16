@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { RESUME_TEMPLATES } from '../data/templates';
 import { exportResumeToDocx, exportResumeToPdf } from '../lib/exportUtils';
+import { getReadableError, shareOrCopyUrl } from '../lib/safeUtils';
 import type {
   ResumeContent,
   ResumeDocument,
@@ -65,8 +66,11 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
 
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [activePanel, setActivePanel] = useState<'content' | 'design'>('content');
-  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved');
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
+  const [editorError, setEditorError] = useState('');
+  const [editorStatus, setEditorStatus] = useState('');
   const [shareBusy, setShareBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const lastSavedSnapshot = useRef(
@@ -90,6 +94,7 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
       content: resume.resume_content,
     });
     setSaveState('saved');
+    setEditorError('');
   }, [resume.resume_id]);
 
   // Debounced auto-save (>= 1.5s, skips no-ops)
@@ -101,14 +106,20 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
     setSaveState('dirty');
     const timer = window.setTimeout(() => {
       setSaveState('saving');
+      setEditorError('');
       void onSave({
         resume_title: title,
         template_id: templateId,
         resume_content: content,
-      }).then(() => {
-        lastSavedSnapshot.current = currentSnapshot;
-        setSaveState('saved');
-      });
+      })
+        .then(() => {
+          lastSavedSnapshot.current = currentSnapshot;
+          setSaveState('saved');
+        })
+        .catch((err) => {
+          setSaveState('error');
+          setEditorError(getReadableError(err, 'Auto-save failed. Click Save to retry.'));
+        });
     }, 1500);
 
     return () => window.clearTimeout(timer);
@@ -162,13 +173,22 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
 
   const handleManualSave = async () => {
     setSaveState('saving');
-    await onSave({ resume_title: title, template_id: templateId, resume_content: content });
-    lastSavedSnapshot.current = JSON.stringify({ title, templateId, content });
-    setSaveState('saved');
+    setEditorError('');
+    try {
+      await onSave({ resume_title: title, template_id: templateId, resume_content: content });
+      lastSavedSnapshot.current = JSON.stringify({ title, templateId, content });
+      setSaveState('saved');
+      setEditorStatus('Resume changes saved to cloud.');
+      window.setTimeout(() => setEditorStatus(''), 2500);
+    } catch (err) {
+      setSaveState('error');
+      setEditorError(getReadableError(err, 'Failed to save resume changes.'));
+    }
   };
 
   const handleCopyShareUrl = async () => {
     setShareBusy(true);
+    setEditorError('');
     try {
       let slug = resume.share_slug;
       if (!resume.is_public || !slug) {
@@ -176,11 +196,54 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
         slug = res.share_slug;
       }
       const url = `${window.location.origin}/?share=${slug}`;
-      await navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2500);
+      const result = await shareOrCopyUrl({
+        title: title || 'Resumify AI Resume',
+        text: `View my resume: ${title || 'Resume'}`,
+        url,
+      });
+      if (result === 'shared' || result === 'copied') {
+        setCopiedLink(true);
+        setEditorStatus(
+          result === 'shared'
+            ? 'Resume share sheet opened.'
+            : 'Public resume link copied to clipboard.'
+        );
+        window.setTimeout(() => {
+          setCopiedLink(false);
+          setEditorStatus('');
+        }, 2500);
+      } else if (result === 'failed') {
+        setEditorError(`Link enabled: ${url}`);
+      }
+    } catch (err) {
+      setEditorError(getReadableError(err, 'Could not enable public share link.'));
     } finally {
       setShareBusy(false);
+    }
+  };
+
+  const handlePdfDownload = () => {
+    setEditorError('');
+    try {
+      exportResumeToPdf(content, title);
+      setEditorStatus('PDF downloaded.');
+      window.setTimeout(() => setEditorStatus(''), 2500);
+    } catch (err) {
+      setEditorError(getReadableError(err, 'Failed to export PDF.'));
+    }
+  };
+
+  const handleDocxDownload = async () => {
+    setExportBusy(true);
+    setEditorError('');
+    try {
+      await exportResumeToDocx(content, title);
+      setEditorStatus('DOCX downloaded.');
+      window.setTimeout(() => setEditorStatus(''), 2500);
+    } catch (err) {
+      setEditorError(getReadableError(err, 'Failed to export DOCX.'));
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -203,12 +266,20 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
             aria-label="Resume title"
             className="font-display font-semibold text-sm sm:text-base bg-transparent border-b border-transparent focus:border-[#635BFF] focus:outline-none text-[#111827] dark:text-white min-w-0 flex-1 truncate"
           />
-          <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          <span
+            className={`hidden sm:inline text-xs whitespace-nowrap ${
+              saveState === 'error'
+                ? 'text-red-500 font-medium'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
             {saveState === 'saving'
               ? 'Saving...'
               : saveState === 'dirty'
                 ? 'Unsaved edits'
-                : 'Saved'}
+                : saveState === 'error'
+                  ? 'Save failed'
+                  : 'Saved'}
           </span>
         </div>
 
@@ -242,7 +313,7 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
 
           <button
             type="button"
-            onClick={() => exportResumeToPdf(content, title)}
+            onClick={handlePdfDownload}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#635BFF] text-white text-xs font-semibold hover:bg-[#5249F5] min-h-[40px] whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
@@ -251,11 +322,12 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
 
           <button
             type="button"
-            onClick={() => void exportResumeToDocx(content, title)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium text-[#111827] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[40px] whitespace-nowrap"
+            disabled={exportBusy}
+            onClick={() => void handleDocxDownload()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium text-[#111827] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 min-h-[40px] whitespace-nowrap"
           >
             <FileText className="w-3.5 h-3.5 text-[#635BFF]" />
-            <span>DOCX</span>
+            <span>{exportBusy ? '...' : 'DOCX'}</span>
           </button>
 
           <button
@@ -278,6 +350,18 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {editorError && (
+        <div className="no-print rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-4 py-2.5 text-xs text-red-700 dark:text-red-300">
+          {editorError}
+        </div>
+      )}
+
+      {editorStatus && (
+        <div className="no-print rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900 px-4 py-2.5 text-xs text-teal-800 dark:text-teal-200">
+          {editorStatus}
+        </div>
+      )}
 
       {/* Mobile Edit / Preview Switch */}
       <div className="no-print flex lg:hidden rounded-xl bg-slate-200/70 dark:bg-slate-800 p-1">
@@ -665,6 +749,18 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
                     placeholder="LinkedIn URL"
                     className="rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
                   />
+                  <input
+                    type="text"
+                    value={content.personalInfo.website}
+                    onChange={(e) =>
+                      commitContent((p) => ({
+                        ...p,
+                        personalInfo: { ...p.personalInfo, website: e.target.value },
+                      }))
+                    }
+                    placeholder="Portfolio / Website / GitHub"
+                    className="sm:col-span-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+                  />
                 </div>
               </div>
 
@@ -742,7 +838,7 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         type="text"
                         value={exp.startDate}
@@ -919,7 +1015,7 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
                   </button>
                 </div>
                 {content.education.map((ed, idx) => (
-                  <div key={ed.id} className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 grid grid-cols-2 gap-2">
+                  <div key={ed.id} className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="text"
                       value={ed.institution}
@@ -989,6 +1085,101 @@ export const ResumeEditor: React.FC<ResumeEditorProps> = ({
                     </div>
                   </div>
                 ))}
+              </div>
+
+              {/* Certifications */}
+              <div className="rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-[#111827] dark:text-white">Certifications</h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitContent((p) => ({
+                        ...p,
+                        certifications: [
+                          ...(p.certifications || []),
+                          { id: `cert-${Date.now()}`, name: '', issuer: '', date: '' },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#635BFF]"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Certification
+                  </button>
+                </div>
+                {(content.certifications || []).map((cert, idx) => (
+                  <div key={cert.id} className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={cert.name}
+                      onChange={(e) =>
+                        commitContent((p) => {
+                          const next = [...(p.certifications || [])];
+                          next[idx] = { ...cert, name: e.target.value };
+                          return { ...p, certifications: next };
+                        })
+                      }
+                      placeholder="Certification Name"
+                      className="sm:col-span-5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={cert.issuer}
+                      onChange={(e) =>
+                        commitContent((p) => {
+                          const next = [...(p.certifications || [])];
+                          next[idx] = { ...cert, issuer: e.target.value };
+                          return { ...p, certifications: next };
+                        })
+                      }
+                      placeholder="Issuer"
+                      className="sm:col-span-4 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={cert.date}
+                      onChange={(e) =>
+                        commitContent((p) => {
+                          const next = [...(p.certifications || [])];
+                          next[idx] = { ...cert, date: e.target.value };
+                          return { ...p, certifications: next };
+                        })
+                      }
+                      placeholder="Year"
+                      className="sm:col-span-2 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitContent((p) => ({
+                          ...p,
+                          certifications: (p.certifications || []).filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="sm:col-span-1 justify-self-end p-1 text-slate-400 hover:text-red-600"
+                      aria-label="Delete certification"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Achievements */}
+              <div className="rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2">
+                <h3 className="text-sm font-semibold text-[#111827] dark:text-white">Achievements (one per line)</h3>
+                <textarea
+                  rows={3}
+                  value={(content.achievements || []).join('\n')}
+                  onChange={(e) =>
+                    commitContent((p) => ({
+                      ...p,
+                      achievements: e.target.value.split('\n'),
+                    }))
+                  }
+                  placeholder="Awards, honors, or measurable wins..."
+                  className="w-full rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
+                />
               </div>
 
               {/* Custom Sections */}

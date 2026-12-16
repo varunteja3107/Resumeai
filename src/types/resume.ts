@@ -186,6 +186,7 @@ export interface JobMatchDocument {
   match_id: string;
   user_id: string;
   resume_id: string;
+  job_id?: string;
   job_title: string;
   company_name: string;
   job_description: string;
@@ -193,7 +194,158 @@ export interface JobMatchDocument {
   matching_skills: string[];
   missing_keywords: string[];
   recommendations: string[];
+  explanation?: string;
+  matched_projects?: string[];
+  matched_experience?: string[];
   created_at: string;
+}
+
+export type WorkMode = 'remote' | 'hybrid' | 'on-site' | 'unknown';
+export type EmploymentType = 'full-time' | 'part-time' | 'internship' | 'contract' | 'other';
+export type JobExperienceLevel = 'fresher' | 'entry' | 'mid' | 'senior' | 'lead' | 'any';
+
+export interface JobListing {
+  job_id: string;
+  title: string;
+  company_name: string;
+  company_logo: string;
+  location: string;
+  work_mode: WorkMode;
+  employment_type: EmploymentType;
+  experience_level: JobExperienceLevel;
+  salary_min: number | null;
+  salary_max: number | null;
+  salary_currency: string;
+  salary_text: string;
+  skills: string[];
+  description: string;
+  requirements: string[];
+  apply_url: string;
+  source: 'Remotive' | 'Arbeitnow' | 'Himalayas' | 'Jobicy' | 'Adzuna' | 'Manual Import';
+  posted_at: string;
+  is_remote: boolean;
+}
+
+export interface JobDocument extends JobListing {
+  user_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavedJobDocument {
+  saved_job_id: string;
+  user_id: string;
+  job_id: string;
+  job_title: string;
+  company_name: string;
+  company_logo: string;
+  location: string;
+  work_mode: WorkMode;
+  employment_type: EmploymentType;
+  experience_level: JobExperienceLevel;
+  salary_text: string;
+  apply_url: string;
+  source: string;
+  job_snapshot: JobListing;
+  saved_at: string;
+}
+
+export type ApplicationStage =
+  | 'Saved'
+  | 'Applied'
+  | 'Assessment'
+  | 'Interview'
+  | 'Shortlisted'
+  | 'Rejected'
+  | 'Offer Received';
+
+export interface AutoApplyQuestionAnswer {
+  question: string;
+  answer: string;
+  requires_user_confirmation?: boolean;
+}
+
+export interface JobApplicationDocument {
+  application_id: string;
+  user_id: string;
+  job_id: string;
+  company_name: string;
+  job_title: string;
+  location: string;
+  work_mode: WorkMode;
+  employment_type: EmploymentType;
+  salary_text: string;
+  apply_url: string;
+  source: string;
+  resume_id: string;
+  resume_title: string;
+  cover_letter_id: string;
+  status: ApplicationStage;
+  match_score: number;
+  applied_date: string;
+  next_interview_date: string;
+  follow_up_date: string;
+  notes: string;
+  user_approved: boolean;
+  approved_at: string;
+  qa_answers: AutoApplyQuestionAnswer[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApplicationHistoryDocument {
+  history_id: string;
+  user_id: string;
+  application_id: string;
+  from_stage: string;
+  to_stage: string;
+  note: string;
+  created_at: string;
+}
+
+export interface InterviewScheduleDocument {
+  interview_id: string;
+  user_id: string;
+  application_id: string;
+  company_name: string;
+  job_title: string;
+  round_name: string;
+  scheduled_at: string;
+  mode: 'Video' | 'Phone' | 'On-site' | 'Technical Assessment';
+  meeting_link: string;
+  interviewer: string;
+  notes: string;
+  status: 'Scheduled' | 'Completed' | 'Rescheduled' | 'Cancelled';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobPreferencesDocument {
+  pref_id: string;
+  user_id: string;
+  preferred_roles: string[];
+  preferred_locations: string[];
+  work_modes: WorkMode[];
+  employment_types: EmploymentType[];
+  experience_level: JobExperienceLevel;
+  min_salary: number;
+  currency: string;
+  career_interests: string[];
+  is_fresher: boolean;
+  require_explicit_approval: boolean;
+  updated_at: string;
+}
+
+export interface ApplicationDocumentRecord {
+  doc_id: string;
+  user_id: string;
+  application_id: string;
+  job_id: string;
+  doc_type: 'cover_letter' | 'tailored_resume_summary' | 'qa_packet' | 'follow_up_email';
+  title: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface CoverLetterDocument {
@@ -269,6 +421,11 @@ export type AppView =
   | 'dashboard'
   | 'onboarding'
   | 'resumes'
+  | 'jobs'
+  | 'auto-apply'
+  | 'tracker'
+  | 'interview-prep'
+  | 'career-assistant'
   | 'templates'
   | 'editor'
   | 'portfolio'

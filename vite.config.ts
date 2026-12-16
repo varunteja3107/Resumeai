@@ -21,6 +21,11 @@ export default defineConfig(() => {
           theme_color: '#635BFF',
           background_color: '#F8FAFC',
           display: 'standalone',
+          orientation: 'any',
+          lang: 'en',
+          dir: 'ltr',
+          categories: ['business', 'productivity', 'education'],
+          prefer_related_applications: false,
           start_url: '/',
           scope: '/',
           icons: [
@@ -43,8 +48,23 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Build Resume',
+              short_name: 'New Resume',
+              url: '/?view=onboarding',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Find Jobs',
+              short_name: 'Jobs',
+              url: '/?view=jobs',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

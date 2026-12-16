@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { exportResumeToPdf } from '../lib/exportUtils';
 import { getPublicPortfolioSite, submitPortfolioMessage } from '../lib/firestoreStore';
+import { sanitizeHttpUrl } from '../lib/safeUtils';
 import type { PortfolioSiteDocument, PortfolioTheme } from '../types/resume';
 
 export const PORTFOLIO_THEME_META: Record<
@@ -22,6 +23,7 @@ export const PORTFOLIO_THEME_META: Record<
     isDark: boolean;
     bgClass: string;
     surfaceClass: string;
+    headerClass: string;
     borderClass: string;
     textClass: string;
     mutedClass: string;
@@ -33,6 +35,7 @@ export const PORTFOLIO_THEME_META: Record<
     isDark: false,
     bgClass: 'bg-[#F8FAFC]',
     surfaceClass: 'bg-white',
+    headerClass: 'bg-white/90',
     borderClass: 'border-[#E5E7EB]',
     textClass: 'text-[#111827]',
     mutedClass: 'text-slate-600',
@@ -43,6 +46,7 @@ export const PORTFOLIO_THEME_META: Record<
     isDark: false,
     bgClass: 'bg-[#F9FBFA]',
     surfaceClass: 'bg-white',
+    headerClass: 'bg-white/90',
     borderClass: 'border-slate-200',
     textClass: 'text-slate-900',
     mutedClass: 'text-slate-600',
@@ -53,6 +57,7 @@ export const PORTFOLIO_THEME_META: Record<
     isDark: false,
     bgClass: 'bg-[#F3F4F6]',
     surfaceClass: 'bg-white',
+    headerClass: 'bg-white/90',
     borderClass: 'border-slate-300',
     textClass: 'text-slate-900',
     mutedClass: 'text-slate-600',
@@ -63,6 +68,7 @@ export const PORTFOLIO_THEME_META: Record<
     isDark: false,
     bgClass: 'bg-[#FAFBF9]',
     surfaceClass: 'bg-white',
+    headerClass: 'bg-white/90',
     borderClass: 'border-slate-200',
     textClass: 'text-slate-900',
     mutedClass: 'text-slate-600',
@@ -73,6 +79,7 @@ export const PORTFOLIO_THEME_META: Record<
     isDark: true,
     bgClass: 'bg-[#090D16]',
     surfaceClass: 'bg-[#111827]',
+    headerClass: 'bg-[#111827]/90',
     borderClass: 'border-slate-800',
     textClass: 'text-slate-100',
     mutedClass: 'text-slate-400',
@@ -186,7 +193,7 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
   return (
     <div className={`${previewPortfolio ? 'rounded-2xl border overflow-hidden' : 'min-h-screen'} ${themeMeta.bgClass} ${themeMeta.textClass} ${themeMeta.borderClass}`}>
       {/* Sticky Top Bar (3-zone contract) */}
-      <header className={`sticky top-0 z-30 border-b ${themeMeta.borderClass} ${themeMeta.surfaceClass}/90 backdrop-blur-md`}>
+      <header className={`sticky top-0 z-30 border-b ${themeMeta.borderClass} ${themeMeta.headerClass} backdrop-blur-md`}>
         <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#hero"
@@ -257,11 +264,11 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
                 <span>Get in Touch</span>
               </a>
             )}
-            {personalInfo.linkedinUrl && (
+            {sanitizeHttpUrl(personalInfo.linkedinUrl) && (
               <a
-                href={personalInfo.linkedinUrl.startsWith('http') ? personalInfo.linkedinUrl : `https://${personalInfo.linkedinUrl}`}
+                href={sanitizeHttpUrl(personalInfo.linkedinUrl)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className={`inline-flex items-center gap-1.5 rounded-xl border ${themeMeta.borderClass} ${themeMeta.surfaceClass} px-4 py-2.5 text-sm font-medium min-h-[44px]`}
               >
                 <Linkedin className="w-4 h-4" />
@@ -269,11 +276,11 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
                 <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
               </a>
             )}
-            {personalInfo.website && (
+            {sanitizeHttpUrl(personalInfo.website) && (
               <a
-                href={personalInfo.website.startsWith('http') ? personalInfo.website : `https://${personalInfo.website}`}
+                href={sanitizeHttpUrl(personalInfo.website)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className={`inline-flex items-center gap-1.5 rounded-xl border ${themeMeta.borderClass} ${themeMeta.surfaceClass} px-4 py-2.5 text-sm font-medium min-h-[44px]`}
               >
                 <Globe className="w-4 h-4" />
@@ -297,7 +304,9 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {data.projects.map((proj) => (
+              {data.projects.map((proj) => {
+                const safeLink = sanitizeHttpUrl(proj.link);
+                return (
                 <div
                   key={proj.id}
                   className={`rounded-2xl border ${themeMeta.borderClass} ${themeMeta.surfaceClass} p-6 flex flex-col justify-between`}
@@ -307,11 +316,11 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
                       <h3 className="font-display text-lg font-semibold">
                         {proj.name}
                       </h3>
-                      {proj.link && (
+                      {safeLink && (
                         <a
-                          href={proj.link.startsWith('http') ? proj.link : `https://${proj.link}`}
+                          href={safeLink}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="p-1.5 rounded-lg hover:opacity-75 shrink-0"
                           style={{ color: accent }}
                           aria-label={`Open ${proj.name}`}
@@ -334,12 +343,12 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
                     </ul>
                   </div>
 
-                  {proj.link && (
+                  {safeLink && (
                     <div className={`mt-5 pt-4 border-t ${themeMeta.borderClass}`}>
                       <a
-                        href={proj.link.startsWith('http') ? proj.link : `https://${proj.link}`}
+                        href={safeLink}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-semibold"
                         style={{ color: accent }}
                       >
@@ -349,7 +358,8 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}
@@ -401,7 +411,7 @@ export const PublicPortfolioSite: React.FC<PublicPortfolioSiteProps> = ({
                 <h2 className="font-display text-xl font-bold tracking-tight">
                   Core Skills
                 </h2>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {data.skills.map((skill, idx) => (
                     <div
                       key={idx}

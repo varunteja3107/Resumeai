@@ -4,15 +4,26 @@ import {
   ArrowRight,
   Camera,
   Check,
+  CheckCircle2,
+  ExternalLink,
   FileUp,
+  Linkedin,
   Loader2,
   Plus,
+  ShieldCheck,
   Trash2,
   Wand2,
 } from 'lucide-react';
 import { RESUME_TEMPLATES } from '../data/templates';
-import { generateResumeWithAI, parseCareerProfileWithAI } from '../lib/aiClient';
+import {
+  generateResumeWithAI,
+  parseCareerProfileWithAI,
+  verifyAndAnalyzeLinkedInWithAI,
+  type LinkedInVerificationInfo,
+  type ParsedProfilePayload,
+} from '../lib/aiClient';
 import { extractUploadInput } from '../lib/exportUtils';
+import { getReadableError } from '../lib/safeUtils';
 import type {
   CareerPreference,
   CareerProfileData,
@@ -128,15 +139,91 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [versionType, setVersionType] = useState<ResumeVersionType>('modern');
   const [selectedTemplateId, setSelectedTemplateId] = useState('modern-indigo');
 
+  const [fileReading, setFileReading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [verifyingLinkedIn, setVerifyingLinkedIn] = useState(false);
+  const [linkedinVerification, setLinkedinVerification] = useState<LinkedInVerificationInfo | null>(null);
   const [generating, setGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [aiNote, setAiNote] = useState('');
+
+  const applyParsedProfileToFields = (parsed: ParsedProfilePayload) => {
+    if (parsed.linkedinUrl) setLinkedinUrl(parsed.linkedinUrl);
+    if (parsed.fullName) setFullName(parsed.fullName);
+    if (parsed.headline) setHeadline(parsed.headline);
+    if (parsed.email) setEmail(parsed.email);
+    if (parsed.phone) setPhone(parsed.phone);
+    if (parsed.location) setLocation(parsed.location);
+    if (parsed.website) setWebsite(parsed.website);
+    if (parsed.summary) setAboutText(parsed.summary);
+
+    if (parsed.education?.length) {
+      setEducation(
+        parsed.education.map((ed, i) => ({
+          id: `edu-${Date.now()}-${i}`,
+          institution: ed.institution || '',
+          degree: ed.degree || '',
+          field: ed.field || '',
+          startDate: ed.startDate || '',
+          endDate: ed.endDate || '',
+          gpa: ed.gpa || '',
+          highlights: ed.highlights || '',
+        }))
+      );
+    }
+
+    if (parsed.experience?.length) {
+      setExperience(
+        parsed.experience.map((ex, i) => ({
+          id: `exp-${Date.now()}-${i}`,
+          company: ex.company || '',
+          role: ex.role || '',
+          location: ex.location || '',
+          startDate: ex.startDate || '',
+          endDate: ex.endDate || '',
+          bullets: ex.bullets?.length ? ex.bullets : [''],
+        }))
+      );
+    }
+
+    if (parsed.skills?.length) {
+      setSkillsText(parsed.skills.join(', '));
+    }
+
+    if (parsed.projects?.length) {
+      setProjects(
+        parsed.projects.map((p, i) => ({
+          id: `proj-${Date.now()}-${i}`,
+          name: p.name || '',
+          role: p.role || '',
+          technologies: p.technologies || '',
+          link: p.link || '',
+          bullets: p.bullets?.length ? p.bullets : [''],
+        }))
+      );
+    }
+
+    if (parsed.certifications?.length) {
+      setCertifications(
+        parsed.certifications.map((c, i) => ({
+          id: `cert-${Date.now()}-${i}`,
+          name: c.name || '',
+          issuer: c.issuer || '',
+          date: c.date || '',
+        }))
+      );
+    }
+
+    if (parsed.achievements?.length) {
+      setAchievementsText(parsed.achievements.join('\n'));
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorMsg('');
+    setFileReading(true);
     try {
       const extracted = await extractUploadInput(file);
       setUploadedFileName(file.name);
@@ -144,7 +231,47 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       setFileBase64(extracted.fileBase64);
       setFileMimeType(extracted.mimeType);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to read uploaded file.');
+      setErrorMsg(getReadableError(err, 'Unable to read uploaded file.'));
+    } finally {
+      setFileReading(false);
+    }
+  };
+
+  const handleVerifyLinkedIn = async (autoAdvanceToReview = false) => {
+    if (!linkedinUrl.trim()) {
+      setErrorMsg('Please enter your LinkedIn profile URL first.');
+      return;
+    }
+    setVerifyingLinkedIn(true);
+    setErrorMsg('');
+    setAiNote('');
+    try {
+      const combinedSupplementaryText = [
+        linkedinPaste ? `LinkedIn Profile Paste:\n${linkedinPaste}` : '',
+        fileRawText ? `Uploaded LinkedIn PDF / Resume:\n${fileRawText}` : '',
+        aboutText ? `Background Summary:\n${aboutText}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const result = await verifyAndAnalyzeLinkedInWithAI({
+        linkedinUrl: linkedinUrl.trim(),
+        rawText: combinedSupplementaryText,
+        fileBase64,
+        mimeType: fileMimeType,
+        candidateNameHint: fullName.trim() || userName || '',
+      });
+
+      applyParsedProfileToFields(result.profile);
+      setLinkedinVerification(result.verification);
+      setAiNote(result.verification.statusSummary);
+      if (autoAdvanceToReview) {
+        setStep(4);
+      }
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Failed to verify LinkedIn profile.'));
+    } finally {
+      setVerifyingLinkedIn(false);
     }
   };
 
@@ -157,7 +284,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       .filter(Boolean)
       .join('\n\n');
 
-    if (!combinedText && !fileBase64 && !linkedinUrl) {
+    if (!combinedText && !fileBase64 && !linkedinUrl.trim()) {
       setStep(4);
       return;
     }
@@ -166,6 +293,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     setErrorMsg('');
     setAiNote('');
     try {
+      if (linkedinUrl.trim()) {
+        const result = await verifyAndAnalyzeLinkedInWithAI({
+          linkedinUrl: linkedinUrl.trim(),
+          rawText: combinedText,
+          fileBase64,
+          mimeType: fileMimeType,
+          candidateNameHint: fullName.trim() || userName || '',
+        });
+        applyParsedProfileToFields(result.profile);
+        setLinkedinVerification(result.verification);
+        setAiNote(result.verification.statusSummary);
+        setStep(4);
+        return;
+      }
+
       const parsed = await parseCareerProfileWithAI({
         rawText: combinedText,
         fileBase64,
@@ -176,85 +318,33 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         targetRole,
       });
 
-      if (parsed.fullName) setFullName(parsed.fullName);
-      if (parsed.headline) setHeadline(parsed.headline);
-      if (parsed.email) setEmail(parsed.email);
-      if (parsed.phone) setPhone(parsed.phone);
-      if (parsed.location) setLocation(parsed.location);
-      if (parsed.website) setWebsite(parsed.website);
-      if (parsed.summary) setAboutText(parsed.summary);
-
-      if (parsed.education?.length) {
-        setEducation(
-          parsed.education.map((ed, i) => ({
-            id: `edu-${Date.now()}-${i}`,
-            institution: ed.institution || '',
-            degree: ed.degree || '',
-            field: ed.field || '',
-            startDate: ed.startDate || '',
-            endDate: ed.endDate || '',
-            gpa: ed.gpa || '',
-            highlights: ed.highlights || '',
-          }))
-        );
-      }
-
-      if (parsed.experience?.length) {
-        setExperience(
-          parsed.experience.map((ex, i) => ({
-            id: `exp-${Date.now()}-${i}`,
-            company: ex.company || '',
-            role: ex.role || '',
-            location: ex.location || '',
-            startDate: ex.startDate || '',
-            endDate: ex.endDate || '',
-            bullets: ex.bullets?.length ? ex.bullets : [''],
-          }))
-        );
-      }
-
-      if (parsed.skills?.length) {
-        setSkillsText(parsed.skills.join(', '));
-      }
-
-      if (parsed.projects?.length) {
-        setProjects(
-          parsed.projects.map((p, i) => ({
-            id: `proj-${Date.now()}-${i}`,
-            name: p.name || '',
-            role: p.role || '',
-            technologies: p.technologies || '',
-            link: p.link || '',
-            bullets: p.bullets?.length ? p.bullets : [''],
-          }))
-        );
-      }
-
-      if (parsed.certifications?.length) {
-        setCertifications(
-          parsed.certifications.map((c, i) => ({
-            id: `cert-${Date.now()}-${i}`,
-            name: c.name || '',
-            issuer: c.issuer || '',
-            date: c.date || '',
-          }))
-        );
-      }
-
-      if (parsed.achievements?.length) {
-        setAchievementsText(parsed.achievements.join('\n'));
-      }
-
+      applyParsedProfileToFields(parsed);
       setAiNote('Profile details extracted and organized from your materials. Review or add any missing items below.');
       setStep(4);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'AI analysis failed.');
+      setErrorMsg(getReadableError(err, 'AI analysis failed.'));
     } finally {
       setAnalyzing(false);
     }
   };
 
   const handleGenerateFinalResume = async () => {
+    const hasBasicInfo =
+      aboutText.trim().length > 0 ||
+      linkedinPaste.trim().length > 0 ||
+      fileRawText.trim().length > 0 ||
+      experience.length > 0 ||
+      education.length > 0 ||
+      projects.length > 0 ||
+      certifications.length > 0 ||
+      skillsText.trim().length > 0 ||
+      achievementsText.trim().length > 0;
+
+    if (!hasBasicInfo) {
+      setErrorMsg('Please provide your background summary or at least one experience, education, project, or skill entry before generating.');
+      return;
+    }
+
     setGenerating(true);
     setErrorMsg('');
     try {
@@ -370,7 +460,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         },
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to generate resume.');
+      setErrorMsg(getReadableError(err, 'Failed to generate resume.'));
     } finally {
       setGenerating(false);
     }
@@ -459,33 +549,153 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       <div className="rounded-2xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-6">
         {step === 1 && (
           <div className="space-y-4">
-            <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-              Enter your LinkedIn profile URL
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
+                Verify & Import Your LinkedIn Profile
+              </h2>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[#635BFF]">
+                <ShieldCheck className="w-4 h-4" />
+                Factual Verification Only
+              </span>
+            </div>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              LinkedIn restricts automated profile scraping. Enter your URL for your resume contact header, and optionally paste your LinkedIn About / Experience text below or upload your LinkedIn PDF export in Step 2.
+              Paste your LinkedIn profile link below and click <strong>Verify &amp; Analyze LinkedIn</strong>. Resumify AI checks publicly accessible profile data and indexed records to auto-fill your experience, internships, projects, certifications, education, and skills.
             </p>
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 LinkedIn Profile URL
               </label>
-              <input
-                type="url"
-                value={linkedinUrl}
-                onChange={(e) => setLinkedinUrl(e.target.value)}
-                placeholder="https://www.linkedin.com/in/your-profile"
-                className="w-full rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#635BFF]"
-              />
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="url"
+                  value={linkedinUrl}
+                  onChange={(e) => setLinkedinUrl(e.target.value)}
+                  placeholder="https://www.linkedin.com/in/your-profile"
+                  className="flex-1 rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#635BFF]"
+                />
+                <button
+                  type="button"
+                  disabled={verifyingLinkedIn || !linkedinUrl.trim()}
+                  onClick={() => void handleVerifyLinkedIn(false)}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#635BFF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#5249F5] transition-colors disabled:opacity-60 min-h-[44px] whitespace-nowrap"
+                >
+                  {verifyingLinkedIn ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Verifying Profile...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Linkedin className="w-4 h-4" />
+                      <span>Verify &amp; Analyze LinkedIn</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
+
+            {linkedinVerification && (
+              <div className="rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2
+                      className={`w-4 h-4 ${
+                        linkedinVerification.reachabilityStatus === 'verified_public' ||
+                        linkedinVerification.reachabilityStatus === 'verified_from_export'
+                          ? 'text-[#14B8A6]'
+                          : 'text-amber-500'
+                      }`}
+                    />
+                    <span className="text-sm font-semibold text-[#111827] dark:text-white">
+                      {linkedinVerification.reachabilityStatus === 'verified_public'
+                        ? 'Public LinkedIn Profile Verified'
+                        : linkedinVerification.reachabilityStatus === 'verified_from_export'
+                          ? 'LinkedIn Profile Verified & Merged'
+                          : linkedinVerification.reachabilityStatus === 'partial_public'
+                            ? 'Partial Public LinkedIn Data Verified'
+                            : 'URL Verified (Private / Auth-Gated Profile)'}
+                    </span>
+                  </div>
+                  <a
+                    href={linkedinVerification.canonicalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#635BFF] hover:underline"
+                  >
+                    <span>@{linkedinVerification.slug}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {linkedinVerification.statusSummary}
+                </p>
+
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1">
+                  {[
+                    { label: 'Experience', value: linkedinVerification.counts.experience },
+                    { label: 'Internships', value: linkedinVerification.counts.internships },
+                    { label: 'Projects', value: linkedinVerification.counts.projects },
+                    { label: 'Certifications', value: linkedinVerification.counts.certifications },
+                    { label: 'Education', value: linkedinVerification.counts.education },
+                    { label: 'Skills', value: linkedinVerification.counts.skills },
+                  ].map((stat) => (
+                    <div
+                      key={stat.label}
+                      className="rounded-lg bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 px-2.5 py-2 text-center"
+                    >
+                      <div className="font-mono text-sm font-bold text-[#111827] dark:text-white tabular-nums">
+                        {stat.value}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">{stat.label}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {linkedinVerification.sources.length > 0 && (
+                  <div className="pt-1 text-[11px] text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-medium">Verified sources:</span>
+                    {linkedinVerification.sources.slice(0, 4).map((src) => (
+                      <a
+                        key={src.url}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#635BFF] hover:underline truncate max-w-[220px]"
+                      >
+                        {src.title || src.url}
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E7EB] dark:border-slate-800">
+                  <span className="text-xs text-slate-500">
+                    {linkedinVerification.missingSections.length > 0
+                      ? `Not publicly exposed: ${linkedinVerification.missingSections.join(', ')}. Paste below or attach LinkedIn PDF to merge.`
+                      : 'All primary career sections extracted into Step 4.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStep(4)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#14B8A6] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+                  >
+                    <span>Review Auto-Filled Details</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Paste LinkedIn Profile Text (Optional fallback)
+                Paste Additional LinkedIn Sections (Optional — for private certifications, projects, or bullets)
               </label>
               <textarea
-                rows={5}
+                rows={4}
                 value={linkedinPaste}
                 onChange={(e) => setLinkedinPaste(e.target.value)}
-                placeholder="Copy and paste your LinkedIn About, Experience, or Education sections here..."
+                placeholder="If LinkedIn hides private sections behind login, paste your Experience, Internships, Projects, or Licenses & Certifications here and click Verify & Analyze LinkedIn again..."
                 className="w-full rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#635BFF]"
               />
             </div>
@@ -536,9 +746,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </label>
             </div>
 
-            {uploadedFileName && (
+            {fileReading && (
+              <div className="flex items-center gap-2 text-xs text-[#635BFF]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Reading uploaded document...</span>
+              </div>
+            )}
+
+            {uploadedFileName && !fileReading && (
               <div className="flex items-center justify-between rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900 px-4 py-3 text-sm text-teal-900 dark:text-teal-200">
-                <span>Attached: <strong>{uploadedFileName}</strong></span>
+                <span className="truncate mr-3">Attached: <strong>{uploadedFileName}</strong></span>
                 <button
                   type="button"
                   onClick={() => {
@@ -547,7 +764,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     setFileBase64('');
                     setFileMimeType('');
                   }}
-                  className="text-xs underline"
+                  className="text-xs underline shrink-0"
                 >
                   Remove
                 </button>
@@ -671,10 +888,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </div>
             </div>
 
-            {/* Experience */}
+            {/* Experience & Internships */}
             <div className="pt-4 border-t border-[#E5E7EB] dark:border-slate-800 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-[#111827] dark:text-white">Work Experience</h3>
+                <h3 className="text-sm font-semibold text-[#111827] dark:text-white">Work Experience &amp; Internships</h3>
                 <button
                   type="button"
                   onClick={() =>
@@ -685,7 +902,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   }
                   className="inline-flex items-center gap-1 text-xs font-medium text-[#635BFF] hover:underline"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Add Experience
+                  <Plus className="w-3.5 h-3.5" /> Add Role / Internship
                 </button>
               </div>
               {experience.map((exp, idx) => (
@@ -857,7 +1074,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </div>
               {projects.map((pr, idx) => (
                 <div key={pr.id} className="rounded-xl bg-[#F8FAFC] dark:bg-slate-950 p-4 border border-[#E5E7EB] dark:border-slate-800 space-y-2.5">
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                     <input
                       type="text"
                       value={pr.name}
@@ -867,7 +1084,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         setProjects(next);
                       }}
                       placeholder="Project Name"
-                      className="flex-1 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                      className="sm:col-span-5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                     />
                     <input
                       type="text"
@@ -878,12 +1095,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         setProjects(next);
                       }}
                       placeholder="Tech Stack"
-                      className="flex-1 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                      className="sm:col-span-6 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                     />
                     <button
                       type="button"
                       onClick={() => setProjects((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-2 text-slate-400 hover:text-red-600"
+                      className="sm:col-span-1 justify-self-end p-2 text-slate-400 hover:text-red-600"
                       aria-label="Remove project"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -902,6 +1119,70 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   />
                 </div>
               ))}
+
+              {/* Certifications */}
+              <div className="pt-2 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-[#111827] dark:text-white">Certifications</h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCertifications((prev) => [
+                        ...prev,
+                        { id: `cert-${Date.now()}`, name: '', issuer: '', date: '' },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#635BFF] hover:underline"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Certification
+                  </button>
+                </div>
+                {certifications.map((cert, idx) => (
+                  <div key={cert.id} className="rounded-xl bg-[#F8FAFC] dark:bg-slate-950 p-3.5 border border-[#E5E7EB] dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={cert.name}
+                      onChange={(e) => {
+                        const next = [...certifications];
+                        next[idx] = { ...cert, name: e.target.value };
+                        setCertifications(next);
+                      }}
+                      placeholder="Certification Name"
+                      className="sm:col-span-5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={cert.issuer}
+                      onChange={(e) => {
+                        const next = [...certifications];
+                        next[idx] = { ...cert, issuer: e.target.value };
+                        setCertifications(next);
+                      }}
+                      placeholder="Issuer (e.g. AWS)"
+                      className="sm:col-span-4 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={cert.date}
+                      onChange={(e) => {
+                        const next = [...certifications];
+                        next[idx] = { ...cert, date: e.target.value };
+                        setCertifications(next);
+                      }}
+                      placeholder="Year"
+                      className="sm:col-span-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setCertifications((prev) => prev.filter((_, i) => i !== idx))}
+                      className="sm:col-span-1 justify-self-end p-2 text-slate-400 hover:text-red-600"
+                      aria-label="Remove certification"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">

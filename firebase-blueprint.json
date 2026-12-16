@@ -137,6 +137,7 @@
         "match_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "resume_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "job_id": { "type": "string", "maxLength": 128 },
         "job_title": { "type": "string", "maxLength": 160 },
         "company_name": { "type": "string", "maxLength": 160 },
         "job_description": { "type": "string", "minLength": 1, "maxLength": 15000 },
@@ -144,9 +145,173 @@
         "matching_skills": { "type": "array" },
         "missing_keywords": { "type": "array" },
         "recommendations": { "type": "array" },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "matched_projects": { "type": "array" },
+        "matched_experience": { "type": "array" },
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["match_id", "user_id", "resume_id", "job_description", "match_score", "missing_keywords", "created_at"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Job listing fetched from authorized APIs or imported by the user.",
+      "type": "object",
+      "properties": {
+        "job_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "company_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "company_logo": { "type": "string", "maxLength": 500 },
+        "location": { "type": "string", "maxLength": 160 },
+        "work_mode": { "type": "string", "maxLength": 30 },
+        "employment_type": { "type": "string", "maxLength": 40 },
+        "experience_level": { "type": "string", "maxLength": 40 },
+        "salary_min": { "type": "number" },
+        "salary_max": { "type": "number" },
+        "salary_currency": { "type": "string", "maxLength": 16 },
+        "salary_text": { "type": "string", "maxLength": 120 },
+        "skills": { "type": "array" },
+        "description": { "type": "string", "maxLength": 20000 },
+        "requirements": { "type": "array" },
+        "apply_url": { "type": "string", "maxLength": 1000 },
+        "source": { "type": "string", "maxLength": 60 },
+        "posted_at": { "type": "string", "maxLength": 60 },
+        "is_remote": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["job_id", "user_id", "title", "company_name", "description", "apply_url", "source", "created_at", "updated_at"]
+    },
+    "SavedJob": {
+      "title": "SavedJob",
+      "description": "User bookmarked job listing with snapshot.",
+      "type": "object",
+      "properties": {
+        "saved_job_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "job_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "job_title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "company_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "company_logo": { "type": "string", "maxLength": 500 },
+        "location": { "type": "string", "maxLength": 160 },
+        "work_mode": { "type": "string", "maxLength": 30 },
+        "employment_type": { "type": "string", "maxLength": 40 },
+        "experience_level": { "type": "string", "maxLength": 40 },
+        "salary_text": { "type": "string", "maxLength": 120 },
+        "apply_url": { "type": "string", "maxLength": 1000 },
+        "source": { "type": "string", "maxLength": 60 },
+        "job_snapshot": { "type": "object" },
+        "saved_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["saved_job_id", "user_id", "job_id", "job_title", "company_name", "apply_url", "job_snapshot", "saved_at"]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Tracked user job application across stages with user approval audit.",
+      "type": "object",
+      "properties": {
+        "application_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "job_id": { "type": "string", "maxLength": 128 },
+        "company_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "job_title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "location": { "type": "string", "maxLength": 160 },
+        "work_mode": { "type": "string", "maxLength": 30 },
+        "employment_type": { "type": "string", "maxLength": 40 },
+        "salary_text": { "type": "string", "maxLength": 120 },
+        "apply_url": { "type": "string", "maxLength": 1000 },
+        "source": { "type": "string", "maxLength": 60 },
+        "resume_id": { "type": "string", "maxLength": 128 },
+        "resume_title": { "type": "string", "maxLength": 160 },
+        "cover_letter_id": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "maxLength": 40 },
+        "match_score": { "type": "number" },
+        "applied_date": { "type": "string", "maxLength": 60 },
+        "next_interview_date": { "type": "string", "maxLength": 60 },
+        "follow_up_date": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "user_approved": { "type": "boolean" },
+        "approved_at": { "type": "string", "maxLength": 60 },
+        "qa_answers": { "type": "array" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["application_id", "user_id", "company_name", "job_title", "status", "user_approved", "created_at", "updated_at"]
+    },
+    "ApplicationHistory": {
+      "title": "ApplicationHistory",
+      "description": "Stage change and activity history for a job application.",
+      "type": "object",
+      "properties": {
+        "history_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "application_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "from_stage": { "type": "string", "maxLength": 40 },
+        "to_stage": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["history_id", "user_id", "application_id", "to_stage", "created_at"]
+    },
+    "InterviewSchedule": {
+      "title": "InterviewSchedule",
+      "description": "Scheduled job interviews and prep notes for a user.",
+      "type": "object",
+      "properties": {
+        "interview_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "application_id": { "type": "string", "maxLength": 128 },
+        "company_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "job_title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "round_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "scheduled_at": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "mode": { "type": "string", "maxLength": 40 },
+        "meeting_link": { "type": "string", "maxLength": 500 },
+        "interviewer": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "maxLength": 40 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["interview_id", "user_id", "company_name", "job_title", "round_name", "scheduled_at", "status", "created_at", "updated_at"]
+    },
+    "JobPreferences": {
+      "title": "JobPreferences",
+      "description": "User job discovery, location, salary, and fresher recommendation preferences.",
+      "type": "object",
+      "properties": {
+        "pref_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "preferred_roles": { "type": "array" },
+        "preferred_locations": { "type": "array" },
+        "work_modes": { "type": "array" },
+        "employment_types": { "type": "array" },
+        "experience_level": { "type": "string", "maxLength": 40 },
+        "min_salary": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 16 },
+        "career_interests": { "type": "array" },
+        "is_fresher": { "type": "boolean" },
+        "require_explicit_approval": { "type": "boolean" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pref_id", "user_id", "preferred_roles", "preferred_locations", "work_modes", "employment_types", "is_fresher", "require_explicit_approval", "updated_at"]
+    },
+    "ApplicationDocument": {
+      "title": "ApplicationDocument",
+      "description": "Prepared documents, Q&A packets, and follow-up drafts attached to applications.",
+      "type": "object",
+      "properties": {
+        "doc_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "application_id": { "type": "string", "maxLength": 128 },
+        "job_id": { "type": "string", "maxLength": 128 },
+        "doc_type": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["doc_id", "user_id", "doc_type", "title", "content", "created_at", "updated_at"]
     },
     "CoverLetter": {
       "title": "CoverLetter",
@@ -213,6 +378,34 @@
     "/job_matches/{matchId}": {
       "schema": { "$ref": "#/entities/JobMatch" },
       "description": "Job description match reports."
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "User-saved or imported job postings from authorized APIs."
+    },
+    "/saved_jobs/{savedJobId}": {
+      "schema": { "$ref": "#/entities/SavedJob" },
+      "description": "Bookmarked jobs saved by users."
+    },
+    "/job_applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "User job applications tracked across Kanban stages."
+    },
+    "/application_history/{historyId}": {
+      "schema": { "$ref": "#/entities/ApplicationHistory" },
+      "description": "Audit log of application stage transitions."
+    },
+    "/interview_schedules/{interviewId}": {
+      "schema": { "$ref": "#/entities/InterviewSchedule" },
+      "description": "Scheduled interviews and interview prep notes."
+    },
+    "/job_preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/JobPreferences" },
+      "description": "User job preferences for personalized recommendations."
+    },
+    "/application_documents/{docId}": {
+      "schema": { "$ref": "#/entities/ApplicationDocument" },
+      "description": "Application packets, Q&A answers, and follow-up drafts."
     },
     "/cover_letters/{letterId}": {
       "schema": { "$ref": "#/entities/CoverLetter" },

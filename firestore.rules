@@ -48,6 +48,7 @@ service cloud.firestore {
         && isValidId(data.user_id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
         && (!('profile_image' in data) || (data.profile_image is string && data.profile_image.size() <= 500))
         && (!('saved_templates' in data) || (data.saved_templates is list && data.saved_templates.size() <= 30 && (data.saved_templates.size() == 0 || data.saved_templates[0] is string)))
         && data.created_at is timestamp
@@ -93,7 +94,7 @@ service cloud.firestore {
         && data.resume_title is string && data.resume_title.size() >= 1 && data.resume_title.size() <= 160
         && (!('resume_version_type' in data) || (data.resume_version_type is string && data.resume_version_type.size() <= 60))
         && data.template_id is string && isValidId(data.template_id) && data.template_id.size() <= 64
-        && data.resume_content is map
+        && data.resume_content is map && data.resume_content.size() <= 30
         && (!('ats_score' in data) || (data.ats_score is number && data.ats_score >= 0 && data.ats_score <= 100))
         && (!('score_breakdown' in data) || (data.score_breakdown is map))
         && data.is_public is bool
@@ -139,7 +140,7 @@ service cloud.firestore {
         && (!('show_skills' in data) || data.show_skills is bool)
         && (!('show_projects' in data) || data.show_projects is bool)
         && (!('show_contact_form' in data) || data.show_contact_form is bool)
-        && data.portfolio_data is map
+        && data.portfolio_data is map && data.portfolio_data.size() <= 30
         && data.is_published is bool
         && data.created_at is timestamp
         && data.updated_at is timestamp;
@@ -155,6 +156,7 @@ service cloud.firestore {
         && isValidId(data.owner_uid)
         && data.sender_name is string && data.sender_name.size() >= 1 && data.sender_name.size() <= 120
         && data.sender_email is string && data.sender_email.size() >= 3 && data.sender_email.size() <= 200
+        && data.sender_email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
         && (!('subject' in data) || (data.subject is string && data.subject.size() <= 200))
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 3000
         && data.created_at is timestamp;
@@ -163,13 +165,14 @@ service cloud.firestore {
     function isValidJobMatch(data, matchId) {
       return data.keys().hasAll(['match_id', 'user_id', 'resume_id', 'job_description', 'match_score', 'missing_keywords', 'created_at'])
         && data.keys().hasOnly([
-          'match_id', 'user_id', 'resume_id', 'job_title', 'company_name',
+          'match_id', 'user_id', 'resume_id', 'job_id', 'job_title', 'company_name',
           'job_description', 'match_score', 'matching_skills', 'missing_keywords',
-          'recommendations', 'created_at'
+          'recommendations', 'explanation', 'matched_projects', 'matched_experience', 'created_at'
         ])
         && data.match_id is string && data.match_id == matchId && isValidId(data.match_id)
         && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
         && data.resume_id is string && isValidId(data.resume_id)
+        && (!('job_id' in data) || (data.job_id is string && data.job_id.size() <= 128))
         && (!('job_title' in data) || (data.job_title is string && data.job_title.size() <= 160))
         && (!('company_name' in data) || (data.company_name is string && data.company_name.size() <= 160))
         && data.job_description is string && data.job_description.size() >= 1 && data.job_description.size() <= 15000
@@ -177,7 +180,180 @@ service cloud.firestore {
         && (!('matching_skills' in data) || (data.matching_skills is list && data.matching_skills.size() <= 80))
         && data.missing_keywords is list && data.missing_keywords.size() <= 80
         && (!('recommendations' in data) || (data.recommendations is list && data.recommendations.size() <= 30))
+        && (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 2000))
+        && (!('matched_projects' in data) || (data.matched_projects is list && data.matched_projects.size() <= 20))
+        && (!('matched_experience' in data) || (data.matched_experience is list && data.matched_experience.size() <= 20))
         && data.created_at is timestamp;
+    }
+
+    function isValidJob(data, jobId) {
+      return data.keys().hasAll(['job_id', 'user_id', 'title', 'company_name', 'description', 'apply_url', 'source', 'created_at', 'updated_at'])
+        && data.keys().hasOnly([
+          'job_id', 'user_id', 'title', 'company_name', 'company_logo', 'location',
+          'work_mode', 'employment_type', 'experience_level',
+          'salary_min', 'salary_max', 'salary_currency', 'salary_text',
+          'skills', 'description', 'requirements', 'apply_url', 'source',
+          'posted_at', 'is_remote', 'created_at', 'updated_at'
+        ])
+        && data.job_id is string && data.job_id == jobId && isValidId(data.job_id)
+        && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.company_name is string && data.company_name.size() >= 1 && data.company_name.size() <= 160
+        && (!('company_logo' in data) || (data.company_logo is string && data.company_logo.size() <= 500))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 160))
+        && (!('work_mode' in data) || (data.work_mode is string && data.work_mode.size() <= 30))
+        && (!('employment_type' in data) || (data.employment_type is string && data.employment_type.size() <= 40))
+        && (!('experience_level' in data) || (data.experience_level is string && data.experience_level.size() <= 40))
+        && (!('salary_min' in data) || data.salary_min == null || data.salary_min is number)
+        && (!('salary_max' in data) || data.salary_max == null || data.salary_max is number)
+        && (!('salary_currency' in data) || (data.salary_currency is string && data.salary_currency.size() <= 16))
+        && (!('salary_text' in data) || (data.salary_text is string && data.salary_text.size() <= 120))
+        && (!('skills' in data) || (data.skills is list && data.skills.size() <= 60))
+        && data.description is string && data.description.size() <= 20000
+        && (!('requirements' in data) || (data.requirements is list && data.requirements.size() <= 40))
+        && data.apply_url is string && data.apply_url.size() <= 1000
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 60
+        && (!('posted_at' in data) || (data.posted_at is string && data.posted_at.size() <= 60))
+        && (!('is_remote' in data) || data.is_remote is bool)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidSavedJob(data, savedJobId) {
+      return data.keys().hasAll(['saved_job_id', 'user_id', 'job_id', 'job_title', 'company_name', 'apply_url', 'job_snapshot', 'saved_at'])
+        && data.keys().hasOnly([
+          'saved_job_id', 'user_id', 'job_id', 'job_title', 'company_name', 'company_logo',
+          'location', 'work_mode', 'employment_type', 'experience_level', 'salary_text',
+          'apply_url', 'source', 'job_snapshot', 'saved_at'
+        ])
+        && data.saved_job_id is string && data.saved_job_id == savedJobId && isValidId(data.saved_job_id)
+        && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
+        && data.job_id is string && isValidId(data.job_id)
+        && data.job_title is string && data.job_title.size() >= 1 && data.job_title.size() <= 200
+        && data.company_name is string && data.company_name.size() >= 1 && data.company_name.size() <= 160
+        && (!('company_logo' in data) || (data.company_logo is string && data.company_logo.size() <= 500))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 160))
+        && (!('work_mode' in data) || (data.work_mode is string && data.work_mode.size() <= 30))
+        && (!('employment_type' in data) || (data.employment_type is string && data.employment_type.size() <= 40))
+        && (!('experience_level' in data) || (data.experience_level is string && data.experience_level.size() <= 40))
+        && (!('salary_text' in data) || (data.salary_text is string && data.salary_text.size() <= 120))
+        && data.apply_url is string && data.apply_url.size() <= 1000
+        && (!('source' in data) || (data.source is string && data.source.size() <= 60))
+        && data.job_snapshot is map && data.job_snapshot.size() <= 30
+        && data.saved_at is timestamp;
+    }
+
+    function isValidApplicationStage(stage) {
+      return stage in ['Saved', 'Applied', 'Assessment', 'Interview', 'Shortlisted', 'Rejected', 'Offer Received'];
+    }
+
+    function isValidJobApplication(data, applicationId) {
+      return data.keys().hasAll(['application_id', 'user_id', 'company_name', 'job_title', 'status', 'user_approved', 'created_at', 'updated_at'])
+        && data.keys().hasOnly([
+          'application_id', 'user_id', 'job_id', 'company_name', 'job_title', 'location',
+          'work_mode', 'employment_type', 'salary_text', 'apply_url', 'source',
+          'resume_id', 'resume_title', 'cover_letter_id', 'status', 'match_score',
+          'applied_date', 'next_interview_date', 'follow_up_date', 'notes',
+          'user_approved', 'approved_at', 'qa_answers', 'created_at', 'updated_at'
+        ])
+        && data.application_id is string && data.application_id == applicationId && isValidId(data.application_id)
+        && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
+        && (!('job_id' in data) || (data.job_id is string && data.job_id.size() <= 128))
+        && data.company_name is string && data.company_name.size() >= 1 && data.company_name.size() <= 160
+        && data.job_title is string && data.job_title.size() >= 1 && data.job_title.size() <= 200
+        && (!('location' in data) || (data.location is string && data.location.size() <= 160))
+        && (!('work_mode' in data) || (data.work_mode is string && data.work_mode.size() <= 30))
+        && (!('employment_type' in data) || (data.employment_type is string && data.employment_type.size() <= 40))
+        && (!('salary_text' in data) || (data.salary_text is string && data.salary_text.size() <= 120))
+        && (!('apply_url' in data) || (data.apply_url is string && data.apply_url.size() <= 1000))
+        && (!('source' in data) || (data.source is string && data.source.size() <= 60))
+        && (!('resume_id' in data) || (data.resume_id is string && data.resume_id.size() <= 128))
+        && (!('resume_title' in data) || (data.resume_title is string && data.resume_title.size() <= 160))
+        && (!('cover_letter_id' in data) || (data.cover_letter_id is string && data.cover_letter_id.size() <= 128))
+        && data.status is string && isValidApplicationStage(data.status)
+        && (!('match_score' in data) || (data.match_score is number && data.match_score >= 0 && data.match_score <= 100))
+        && (!('applied_date' in data) || (data.applied_date is string && data.applied_date.size() <= 60))
+        && (!('next_interview_date' in data) || (data.next_interview_date is string && data.next_interview_date.size() <= 60))
+        && (!('follow_up_date' in data) || (data.follow_up_date is string && data.follow_up_date.size() <= 60))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 4000))
+        && data.user_approved is bool
+        && (!('approved_at' in data) || (data.approved_at is string && data.approved_at.size() <= 60))
+        && (!('qa_answers' in data) || (data.qa_answers is list && data.qa_answers.size() <= 20))
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidApplicationHistory(data, historyId) {
+      return data.keys().hasAll(['history_id', 'user_id', 'application_id', 'to_stage', 'created_at'])
+        && data.keys().hasOnly(['history_id', 'user_id', 'application_id', 'from_stage', 'to_stage', 'note', 'created_at'])
+        && data.history_id is string && data.history_id == historyId && isValidId(data.history_id)
+        && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
+        && data.application_id is string && isValidId(data.application_id)
+        && (!('from_stage' in data) || (data.from_stage is string && data.from_stage.size() <= 40))
+        && data.to_stage is string && data.to_stage.size() >= 1 && data.to_stage.size() <= 40
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.created_at is timestamp;
+    }
+
+    function isValidInterviewSchedule(data, interviewId) {
+      return data.keys().hasAll(['interview_id', 'user_id', 'company_name', 'job_title', 'round_name', 'scheduled_at', 'status', 'created_at', 'updated_at'])
+        && data.keys().hasOnly([
+          'interview_id', 'user_id', 'application_id', 'company_name', 'job_title',
+          'round_name', 'scheduled_at', 'mode', 'meeting_link', 'interviewer',
+          'notes', 'status', 'created_at', 'updated_at'
+        ])
+        && data.interview_id is string && data.interview_id == interviewId && isValidId(data.interview_id)
+        && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
+        && (!('application_id' in data) || (data.application_id is string && data.application_id.size() <= 128))
+        && data.company_name is string && data.company_name.size() >= 1 && data.company_name.size() <= 160
+        && data.job_title is string && data.job_title.size() >= 1 && data.job_title.size() <= 200
+        && data.round_name is string && data.round_name.size() >= 1 && data.round_name.size() <= 120
+        && data.scheduled_at is string && data.scheduled_at.size() >= 1 && data.scheduled_at.size() <= 60
+        && (!('mode' in data) || (data.mode is string && data.mode.size() <= 40))
+        && (!('meeting_link' in data) || (data.meeting_link is string && data.meeting_link.size() <= 500))
+        && (!('interviewer' in data) || (data.interviewer is string && data.interviewer.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 4000))
+        && data.status is string && data.status in ['Scheduled', 'Completed', 'Rescheduled', 'Cancelled']
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidJobPreferences(data, prefId) {
+      return data.keys().hasAll(['pref_id', 'user_id', 'preferred_roles', 'preferred_locations', 'work_modes', 'employment_types', 'is_fresher', 'require_explicit_approval', 'updated_at'])
+        && data.keys().hasOnly([
+          'pref_id', 'user_id', 'preferred_roles', 'preferred_locations', 'work_modes',
+          'employment_types', 'experience_level', 'min_salary', 'currency',
+          'career_interests', 'is_fresher', 'require_explicit_approval', 'updated_at'
+        ])
+        && data.pref_id is string && data.pref_id == prefId && data.user_id == prefId && isValidId(data.pref_id)
+        && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
+        && data.preferred_roles is list && data.preferred_roles.size() <= 25
+        && data.preferred_locations is list && data.preferred_locations.size() <= 25
+        && data.work_modes is list && data.work_modes.size() <= 10
+        && data.employment_types is list && data.employment_types.size() <= 10
+        && (!('experience_level' in data) || (data.experience_level is string && data.experience_level.size() <= 40))
+        && (!('min_salary' in data) || (data.min_salary is number && data.min_salary >= 0))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 16))
+        && (!('career_interests' in data) || (data.career_interests is list && data.career_interests.size() <= 30))
+        && data.is_fresher is bool
+        && data.require_explicit_approval is bool
+        && data.updated_at is timestamp;
+    }
+
+    function isValidApplicationDocument(data, docId) {
+      return data.keys().hasAll(['doc_id', 'user_id', 'doc_type', 'title', 'content', 'created_at', 'updated_at'])
+        && data.keys().hasOnly([
+          'doc_id', 'user_id', 'application_id', 'job_id', 'doc_type', 'title', 'content', 'created_at', 'updated_at'
+        ])
+        && data.doc_id is string && data.doc_id == docId && isValidId(data.doc_id)
+        && data.user_id is string && data.user_id == request.auth.uid && isValidId(data.user_id)
+        && (!('application_id' in data) || (data.application_id is string && data.application_id.size() <= 128))
+        && (!('job_id' in data) || (data.job_id is string && data.job_id.size() <= 128))
+        && data.doc_type is string && data.doc_type.size() >= 1 && data.doc_type.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 20000
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
     }
 
     function isValidCoverLetter(data, letterId) {
@@ -405,6 +581,153 @@ service cloud.firestore {
         && incoming().created_at == request.time;
       allow update: if false;
       allow delete: if isValidId(activityId) && isVerifiedOwner(existing().user_id);
+    }
+
+    // Jobs Collection (User-saved or imported real job postings)
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId) && resource != null && isOwner(existing().user_id);
+      allow list: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create: if isValidId(jobId)
+        && isVerified()
+        && isValidJob(incoming(), jobId)
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(jobId)
+        && isVerifiedOwner(existing().user_id)
+        && isValidJob(incoming(), jobId)
+        && incoming().job_id == existing().job_id
+        && incoming().user_id == existing().user_id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'company_name', 'company_logo', 'location', 'work_mode',
+          'employment_type', 'experience_level', 'salary_min', 'salary_max',
+          'salary_currency', 'salary_text', 'skills', 'description',
+          'requirements', 'apply_url', 'posted_at', 'is_remote', 'updated_at'
+        ]);
+      allow delete: if isValidId(jobId) && isVerifiedOwner(existing().user_id);
+    }
+
+    // Saved Jobs Collection (Bookmarked jobs linked to user's Jobs doc)
+    match /saved_jobs/{savedJobId} {
+      allow get: if isValidId(savedJobId) && resource != null && isOwner(existing().user_id);
+      allow list: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create: if isValidId(savedJobId)
+        && isVerified()
+        && isValidSavedJob(incoming(), savedJobId)
+        && exists(/databases/$(database)/documents/jobs/$(incoming().job_id))
+        && get(/databases/$(database)/documents/jobs/$(incoming().job_id)).data.user_id == request.auth.uid
+        && incoming().saved_at == request.time;
+      allow update: if false;
+      allow delete: if isValidId(savedJobId) && isVerifiedOwner(existing().user_id);
+    }
+
+    // Job Applications Collection (Tracker + AutoApply state)
+    match /job_applications/{applicationId} {
+      allow get: if isValidId(applicationId) && resource != null && isOwner(existing().user_id);
+      allow list: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create: if isValidId(applicationId)
+        && isVerified()
+        && isValidJobApplication(incoming(), applicationId)
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(applicationId)
+        && isVerifiedOwner(existing().user_id)
+        && isValidJobApplication(incoming(), applicationId)
+        && incoming().application_id == existing().application_id
+        && incoming().user_id == existing().user_id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'resume_id', 'resume_title', 'cover_letter_id', 'match_score',
+          'applied_date', 'next_interview_date', 'follow_up_date', 'notes',
+          'user_approved', 'approved_at', 'qa_answers', 'updated_at'
+        ]);
+      allow delete: if isValidId(applicationId) && isVerifiedOwner(existing().user_id);
+    }
+
+    // Application History Collection (Stage transition audit trail)
+    match /application_history/{historyId} {
+      allow get: if isValidId(historyId) && resource != null && isOwner(existing().user_id);
+      allow list: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create: if isValidId(historyId)
+        && isVerified()
+        && isValidApplicationHistory(incoming(), historyId)
+        && exists(/databases/$(database)/documents/job_applications/$(incoming().application_id))
+        && get(/databases/$(database)/documents/job_applications/$(incoming().application_id)).data.user_id == request.auth.uid
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if isValidId(historyId) && isVerifiedOwner(existing().user_id);
+    }
+
+    // Interview Schedules Collection
+    match /interview_schedules/{interviewId} {
+      allow get: if isValidId(interviewId) && resource != null && isOwner(existing().user_id);
+      allow list: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create: if isValidId(interviewId)
+        && isVerified()
+        && isValidInterviewSchedule(incoming(), interviewId)
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(interviewId)
+        && isVerifiedOwner(existing().user_id)
+        && isValidInterviewSchedule(incoming(), interviewId)
+        && incoming().interview_id == existing().interview_id
+        && incoming().user_id == existing().user_id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'application_id', 'round_name', 'scheduled_at', 'mode',
+          'meeting_link', 'interviewer', 'notes', 'status', 'updated_at'
+        ]);
+      allow delete: if isValidId(interviewId) && isVerifiedOwner(existing().user_id);
+    }
+
+    // Job Preferences Collection
+    match /job_preferences/{prefId} {
+      allow get: if isValidId(prefId) && (
+        (resource == null && isOwner(prefId)) ||
+        (resource != null && isOwner(existing().user_id))
+      );
+      allow list: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create: if isValidId(prefId)
+        && isVerifiedOwner(prefId)
+        && isValidJobPreferences(incoming(), prefId)
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(prefId)
+        && isVerifiedOwner(existing().user_id)
+        && isValidJobPreferences(incoming(), prefId)
+        && incoming().pref_id == existing().pref_id
+        && incoming().user_id == existing().user_id
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'preferred_roles', 'preferred_locations', 'work_modes',
+          'employment_types', 'experience_level', 'min_salary', 'currency',
+          'career_interests', 'is_fresher', 'require_explicit_approval', 'updated_at'
+        ]);
+      allow delete: if isValidId(prefId) && isVerifiedOwner(existing().user_id);
+    }
+
+    // Application Documents Collection
+    match /application_documents/{docId} {
+      allow get: if isValidId(docId) && resource != null && isOwner(existing().user_id);
+      allow list: if isSignedIn() && existing().user_id == request.auth.uid;
+      allow create: if isValidId(docId)
+        && isVerified()
+        && isValidApplicationDocument(incoming(), docId)
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(docId)
+        && isVerifiedOwner(existing().user_id)
+        && isValidApplicationDocument(incoming(), docId)
+        && incoming().doc_id == existing().doc_id
+        && incoming().user_id == existing().user_id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'application_id', 'title', 'content', 'updated_at'
+        ]);
+      allow delete: if isValidId(docId) && isVerifiedOwner(existing().user_id);
     }
   }
 }

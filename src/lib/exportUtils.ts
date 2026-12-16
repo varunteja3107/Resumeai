@@ -12,12 +12,34 @@ import mammoth from 'mammoth';
 import type { ResumeContent, ResumeSectionKey } from '../types/resume';
 
 function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
+  const clean = (hex || '').replace('#', '');
   if (clean.length !== 6) return [99, 91, 255];
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   return [isNaN(r) ? 99 : r, isNaN(g) ? 91 : g, isNaN(b) ? 255 : b];
+}
+
+function pdfSafeText(text: string | undefined | null): string {
+  return String(text || '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2026/g, '...')
+    .replace(/\u2192/g, '->')
+    .replace(/\u2190/g, '<-')
+    .replace(/[^\x09\x0A\x0D\x20-\xFF]/g, ' ');
+}
+
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
 }
 
 export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
@@ -28,11 +50,27 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
   const maxWidth = pageWidth - margin * 2;
   let y = 48;
 
-  const [ar, ag, ab] = hexToRgb(content.styleConfig.accentColor || '#635BFF');
+  const styleConfig = content.styleConfig || {
+    accentColor: '#635BFF',
+    fontFamily: 'sans',
+    density: 'balanced',
+    layout: 'single-column',
+  };
+  const personalInfo = content.personalInfo || {
+    fullName: 'Your Name',
+    headline: '',
+    email: '',
+    phone: '',
+    location: '',
+    website: '',
+    linkedinUrl: '',
+  };
+
+  const [ar, ag, ab] = hexToRgb(styleConfig.accentColor || '#635BFF');
   const fontChoice =
-    content.styleConfig.fontFamily === 'serif'
+    styleConfig.fontFamily === 'serif'
       ? 'times'
-      : content.styleConfig.fontFamily === 'mono'
+      : styleConfig.fontFamily === 'mono'
         ? 'courier'
         : 'helvetica';
 
@@ -47,24 +85,33 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
   doc.setFont(fontChoice, 'bold');
   doc.setFontSize(20);
   doc.setTextColor(17, 24, 39);
-  doc.text(content.personalInfo.fullName || 'Your Name', margin, y);
-  y += 18;
+  const nameLines = doc.splitTextToSize(pdfSafeText(personalInfo.fullName || 'Your Name'), maxWidth);
+  for (const line of nameLines) {
+    doc.text(line, margin, y);
+    y += 22;
+  }
 
-  if (content.personalInfo.headline) {
+  if (personalInfo.headline) {
     doc.setFont(fontChoice, 'normal');
     doc.setFontSize(11);
     doc.setTextColor(ar, ag, ab);
-    doc.text(content.personalInfo.headline, margin, y);
-    y += 15;
+    const hlLines = doc.splitTextToSize(pdfSafeText(personalInfo.headline), maxWidth);
+    for (const line of hlLines) {
+      doc.text(line, margin, y);
+      y += 14;
+    }
+    y += 2;
   }
 
   const contacts = [
-    content.personalInfo.email,
-    content.personalInfo.phone,
-    content.personalInfo.location,
-    content.personalInfo.website,
-    content.personalInfo.linkedinUrl,
-  ].filter(Boolean);
+    personalInfo.email,
+    personalInfo.phone,
+    personalInfo.location,
+    personalInfo.website,
+    personalInfo.linkedinUrl,
+  ]
+    .filter(Boolean)
+    .map((c) => pdfSafeText(c));
 
   if (contacts.length > 0) {
     doc.setFont(fontChoice, 'normal');
@@ -86,7 +133,7 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
     doc.setFont(fontChoice, 'bold');
     doc.setFontSize(10.5);
     doc.setTextColor(ar, ag, ab);
-    doc.text(title.toUpperCase(), margin, y);
+    doc.text(pdfSafeText(title).toUpperCase(), margin, y);
     y += 4;
     doc.setDrawColor(229, 231, 235);
     doc.setLineWidth(0.7);
@@ -94,11 +141,19 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
     y += 13;
   };
 
-  const drawWrappedText = (text: string, fontSize = 9.5, bold = false, indent = 0, color: [number, number, number] = [31, 41, 55]) => {
+  const drawWrappedText = (
+    text: string,
+    fontSize = 9.5,
+    bold = false,
+    indent = 0,
+    color: [number, number, number] = [31, 41, 55]
+  ) => {
+    const clean = pdfSafeText(text);
+    if (!clean.trim()) return;
     doc.setFont(fontChoice, bold ? 'bold' : 'normal');
     doc.setFontSize(fontSize);
     doc.setTextColor(color[0], color[1], color[2]);
-    const lines = doc.splitTextToSize(text, maxWidth - indent);
+    const lines = doc.splitTextToSize(clean, maxWidth - indent);
     for (const line of lines) {
       ensureSpace(14);
       doc.text(line, margin + indent, y);
@@ -120,78 +175,96 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
       y += 8;
     }
 
-    if (section === 'experience' && content.experience.length > 0) {
+    if (section === 'experience' && (content.experience || []).length > 0) {
       drawSectionTitle('Experience');
       for (const exp of content.experience) {
         ensureSpace(34);
+        const dates = [exp.startDate, exp.endDate].filter(Boolean).join(' – ');
+        const titleLeft = pdfSafeText(`${exp.role || 'Role'}${exp.company ? ` — ${exp.company}` : ''}`);
         doc.setFont(fontChoice, 'bold');
         doc.setFontSize(10);
         doc.setTextColor(17, 24, 39);
-        doc.text(`${exp.role} — ${exp.company}`, margin, y);
-        const dates = [exp.startDate, exp.endDate].filter(Boolean).join(' – ');
+        const titleWidth = dates ? maxWidth - 120 : maxWidth;
+        const wrappedTitle = doc.splitTextToSize(titleLeft, titleWidth);
         if (dates) {
           doc.setFont(fontChoice, 'normal');
           doc.setFontSize(9);
           doc.setTextColor(107, 114, 128);
-          doc.text(dates, pageWidth - margin, y, { align: 'right' });
+          doc.text(pdfSafeText(dates), pageWidth - margin, y, { align: 'right' });
         }
-        y += 13;
+        doc.setFont(fontChoice, 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(17, 24, 39);
+        for (const tLine of wrappedTitle) {
+          doc.text(tLine, margin, y);
+          y += 13;
+        }
         if (exp.location) {
           doc.setFont(fontChoice, 'italic');
           doc.setFontSize(8.8);
           doc.setTextColor(107, 114, 128);
-          doc.text(exp.location, margin, y);
+          doc.text(pdfSafeText(exp.location), margin, y);
           y += 12;
         }
-        for (const bullet of exp.bullets.filter((b) => b.trim())) {
+        for (const bullet of (exp.bullets || []).filter((b) => b && b.trim())) {
           drawWrappedText(`•  ${bullet}`, 9.3, false, 8);
         }
         y += 6;
       }
     }
 
-    if (section === 'projects' && content.projects.length > 0) {
+    if (section === 'projects' && (content.projects || []).length > 0) {
       drawSectionTitle('Projects');
       for (const proj of content.projects) {
         ensureSpace(28);
         doc.setFont(fontChoice, 'bold');
         doc.setFontSize(10);
         doc.setTextColor(17, 24, 39);
-        const titleStr = proj.role ? `${proj.name} (${proj.role})` : proj.name;
-        doc.text(titleStr, margin, y);
+        const titleStr = pdfSafeText(proj.role ? `${proj.name} (${proj.role})` : proj.name);
         if (proj.link) {
           doc.setFont(fontChoice, 'normal');
           doc.setFontSize(8.5);
           doc.setTextColor(ar, ag, ab);
-          doc.text(proj.link, pageWidth - margin, y, { align: 'right' });
+          doc.text(pdfSafeText(proj.link), pageWidth - margin, y, { align: 'right' });
         }
-        y += 12;
+        doc.setFont(fontChoice, 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(17, 24, 39);
+        const projTitleLines = doc.splitTextToSize(titleStr, proj.link ? maxWidth - 150 : maxWidth);
+        for (const line of projTitleLines) {
+          doc.text(line, margin, y);
+          y += 12;
+        }
         if (proj.technologies) {
           drawWrappedText(`Stack: ${proj.technologies}`, 8.8, false, 0, [107, 114, 128]);
         }
-        for (const bullet of proj.bullets.filter((b) => b.trim())) {
+        for (const bullet of (proj.bullets || []).filter((b) => b && b.trim())) {
           drawWrappedText(`•  ${bullet}`, 9.3, false, 8);
         }
         y += 6;
       }
     }
 
-    if (section === 'education' && content.education.length > 0) {
+    if (section === 'education' && (content.education || []).length > 0) {
       drawSectionTitle('Education');
       for (const edu of content.education) {
         ensureSpace(28);
-        doc.setFont(fontChoice, 'bold');
-        doc.setFontSize(10);
-        doc.setTextColor(17, 24, 39);
-        doc.text(`${edu.degree}${edu.field ? ` in ${edu.field}` : ''}`, margin, y);
         const dates = [edu.startDate, edu.endDate].filter(Boolean).join(' – ');
         if (dates) {
           doc.setFont(fontChoice, 'normal');
           doc.setFontSize(9);
           doc.setTextColor(107, 114, 128);
-          doc.text(dates, pageWidth - margin, y, { align: 'right' });
+          doc.text(pdfSafeText(dates), pageWidth - margin, y, { align: 'right' });
         }
-        y += 13;
+        doc.setFont(fontChoice, 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(17, 24, 39);
+        const degText = pdfSafeText(`${edu.degree}${edu.field ? ` in ${edu.field}` : ''}`);
+        const degLines = doc.splitTextToSize(degText, dates ? maxWidth - 110 : maxWidth);
+        for (const line of degLines) {
+          doc.text(line, margin, y);
+          y += 13;
+        }
         const sub = [edu.institution, edu.gpa ? `GPA: ${edu.gpa}` : ''].filter(Boolean).join(' · ');
         if (sub) {
           drawWrappedText(sub, 9, false, 0, [75, 85, 99]);
@@ -203,13 +276,13 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
       }
     }
 
-    if (section === 'skills' && content.skills.length > 0) {
+    if (section === 'skills' && (content.skills || []).length > 0) {
       drawSectionTitle('Skills');
       drawWrappedText(content.skills.join('  •  '), 9.3);
       y += 8;
     }
 
-    if (section === 'certifications' && content.certifications.length > 0) {
+    if (section === 'certifications' && (content.certifications || []).length > 0) {
       drawSectionTitle('Certifications');
       for (const cert of content.certifications) {
         const line = [cert.name, cert.issuer, cert.date].filter(Boolean).join(' — ');
@@ -218,9 +291,9 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
       y += 8;
     }
 
-    if (section === 'achievements' && content.achievements.length > 0) {
+    if (section === 'achievements' && (content.achievements || []).length > 0) {
       drawSectionTitle('Achievements');
-      for (const ach of content.achievements.filter((a) => a.trim())) {
+      for (const ach of content.achievements.filter((a) => a && a.trim())) {
         drawWrappedText(`•  ${ach}`, 9.3, false, 4);
       }
       y += 8;
@@ -228,29 +301,46 @@ export function exportResumeToPdf(content: ResumeContent, fileName = 'resume') {
   }
 
   for (const custom of content.customSections || []) {
-    if (!custom.title || custom.items.length === 0) continue;
+    if (!custom.title || (custom.items || []).length === 0) continue;
     drawSectionTitle(custom.title);
-    for (const item of custom.items.filter((i) => i.trim())) {
+    for (const item of custom.items.filter((i) => i && i.trim())) {
       drawWrappedText(`•  ${item}`, 9.3, false, 4);
     }
     y += 8;
   }
 
-  const safeName = (fileName || content.personalInfo.fullName || 'resume')
+  const safeName = (fileName || personalInfo.fullName || 'resume')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-');
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'resume';
   doc.save(`${safeName}.pdf`);
 }
 
 export async function exportResumeToDocx(content: ResumeContent, fileName = 'resume') {
-  const accentHex = (content.styleConfig.accentColor || '#635BFF').replace('#', '');
+  const styleConfig = content.styleConfig || {
+    accentColor: '#635BFF',
+    fontFamily: 'sans',
+    density: 'balanced',
+    layout: 'single-column',
+  };
+  const personalInfo = content.personalInfo || {
+    fullName: 'Your Name',
+    headline: '',
+    email: '',
+    phone: '',
+    location: '',
+    website: '',
+    linkedinUrl: '',
+  };
+
+  const accentHex = (styleConfig.accentColor || '#635BFF').replace('#', '');
   const children: Paragraph[] = [];
 
   children.push(
     new Paragraph({
       children: [
         new TextRun({
-          text: content.personalInfo.fullName || 'Your Name',
+          text: personalInfo.fullName || 'Your Name',
           bold: true,
           size: 36,
           color: '111827',
@@ -260,12 +350,12 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
     })
   );
 
-  if (content.personalInfo.headline) {
+  if (personalInfo.headline) {
     children.push(
       new Paragraph({
         children: [
           new TextRun({
-            text: content.personalInfo.headline,
+            text: personalInfo.headline,
             size: 22,
             color: accentHex,
           }),
@@ -276,11 +366,11 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
   }
 
   const contacts = [
-    content.personalInfo.email,
-    content.personalInfo.phone,
-    content.personalInfo.location,
-    content.personalInfo.website,
-    content.personalInfo.linkedinUrl,
+    personalInfo.email,
+    personalInfo.phone,
+    personalInfo.location,
+    personalInfo.website,
+    personalInfo.linkedinUrl,
   ].filter(Boolean);
 
   if (contacts.length > 0) {
@@ -339,13 +429,18 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
       );
     }
 
-    if (section === 'experience' && content.experience.length > 0) {
+    if (section === 'experience' && (content.experience || []).length > 0) {
       addSectionHeading('Experience');
       for (const exp of content.experience) {
         children.push(
           new Paragraph({
             children: [
-              new TextRun({ text: `${exp.role} — ${exp.company}`, bold: true, size: 21, color: '111827' }),
+              new TextRun({
+                text: `${exp.role || 'Role'}${exp.company ? ` — ${exp.company}` : ''}`,
+                bold: true,
+                size: 21,
+                color: '111827',
+              }),
               new TextRun({
                 text: `   ${[exp.startDate, exp.endDate].filter(Boolean).join(' – ')}`,
                 size: 18,
@@ -363,7 +458,7 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
             })
           );
         }
-        for (const bullet of exp.bullets.filter((b) => b.trim())) {
+        for (const bullet of (exp.bullets || []).filter((b) => b && b.trim())) {
           children.push(
             new Paragraph({
               bullet: { level: 0 },
@@ -375,7 +470,7 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
       }
     }
 
-    if (section === 'projects' && content.projects.length > 0) {
+    if (section === 'projects' && (content.projects || []).length > 0) {
       addSectionHeading('Projects');
       for (const proj of content.projects) {
         children.push(
@@ -389,7 +484,7 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
             spacing: { before: 80, after: 40 },
           })
         );
-        for (const bullet of proj.bullets.filter((b) => b.trim())) {
+        for (const bullet of (proj.bullets || []).filter((b) => b && b.trim())) {
           children.push(
             new Paragraph({
               bullet: { level: 0 },
@@ -401,7 +496,7 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
       }
     }
 
-    if (section === 'education' && content.education.length > 0) {
+    if (section === 'education' && (content.education || []).length > 0) {
       addSectionHeading('Education');
       for (const edu of content.education) {
         children.push(
@@ -439,7 +534,7 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
       }
     }
 
-    if (section === 'skills' && content.skills.length > 0) {
+    if (section === 'skills' && (content.skills || []).length > 0) {
       addSectionHeading('Skills');
       children.push(
         new Paragraph({
@@ -449,7 +544,7 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
       );
     }
 
-    if (section === 'certifications' && content.certifications.length > 0) {
+    if (section === 'certifications' && (content.certifications || []).length > 0) {
       addSectionHeading('Certifications');
       for (const cert of content.certifications) {
         children.push(
@@ -468,9 +563,9 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
       }
     }
 
-    if (section === 'achievements' && content.achievements.length > 0) {
+    if (section === 'achievements' && (content.achievements || []).length > 0) {
       addSectionHeading('Achievements');
-      for (const ach of content.achievements.filter((a) => a.trim())) {
+      for (const ach of content.achievements.filter((a) => a && a.trim())) {
         children.push(
           new Paragraph({
             bullet: { level: 0 },
@@ -483,9 +578,9 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
   }
 
   for (const custom of content.customSections || []) {
-    if (!custom.title || custom.items.length === 0) continue;
+    if (!custom.title || (custom.items || []).length === 0) continue;
     addSectionHeading(custom.title);
-    for (const item of custom.items.filter((i) => i.trim())) {
+    for (const item of custom.items.filter((i) => i && i.trim())) {
       children.push(
         new Paragraph({
           bullet: { level: 0 },
@@ -510,17 +605,11 @@ export async function exportResumeToDocx(content: ResumeContent, fileName = 'res
   });
 
   const blob = await Packer.toBlob(wordDoc);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const safeName = (fileName || content.personalInfo.fullName || 'resume')
+  const safeName = (fileName || personalInfo.fullName || 'resume')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-');
-  a.href = url;
-  a.download = `${safeName}.docx`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'resume';
+  triggerBlobDownload(blob, `${safeName}.docx`);
 }
 
 export function exportCoverLetterToPdf(title: string, content: string) {
@@ -532,13 +621,17 @@ export function exportCoverLetterToPdf(title: string, content: string) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
   doc.setTextColor(17, 24, 39);
-  doc.text(title || 'Cover Letter', margin, y);
-  y += 24;
+  const titleLines = doc.splitTextToSize(pdfSafeText(title || 'Cover Letter'), maxWidth);
+  for (const line of titleLines) {
+    doc.text(line, margin, y);
+    y += 18;
+  }
+  y += 10;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10.5);
   doc.setTextColor(31, 41, 55);
-  const lines = doc.splitTextToSize(content, maxWidth);
+  const lines = doc.splitTextToSize(pdfSafeText(content), maxWidth);
   for (const line of lines) {
     if (y > doc.internal.pageSize.getHeight() - 56) {
       doc.addPage();
@@ -547,50 +640,69 @@ export function exportCoverLetterToPdf(title: string, content: string) {
     doc.text(line, margin, y);
     y += 16;
   }
-  const safe = (title || 'cover-letter').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const safe = (title || 'cover-letter')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'cover-letter';
   doc.save(`${safe}.pdf`);
 }
 
 export async function exportCoverLetterToDocx(title: string, content: string) {
-  const paragraphs = content.split(/\n\n+/).map(
-    (block) =>
-      new Paragraph({
-        alignment: AlignmentType.LEFT,
-        children: [new TextRun({ text: block.trim(), size: 22, color: '1F2937' })],
-        spacing: { after: 180 },
-      })
-  );
+  const paragraphs = content
+    .split(/\n\n+/)
+    .filter((b) => b.trim())
+    .map(
+      (block) =>
+        new Paragraph({
+          alignment: AlignmentType.LEFT,
+          children: [new TextRun({ text: block.trim(), size: 22, color: '1F2937' })],
+          spacing: { after: 180 },
+        })
+    );
 
   const wordDoc = new Document({
-    sections: [{ children: paragraphs }],
+    sections: [{ children: paragraphs.length > 0 ? paragraphs : [new Paragraph({ children: [new TextRun(content)] })] }],
   });
 
   const blob = await Packer.toBlob(wordDoc);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const safe = (title || 'cover-letter').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  a.href = url;
-  a.download = `${safe}.docx`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const safe = (title || 'cover-letter')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'cover-letter';
+  triggerBlobDownload(blob, `${safe}.docx`);
 }
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 export async function extractUploadInput(
   file: File
 ): Promise<{ rawText: string; fileBase64: string; mimeType: string }> {
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('File is larger than 10 MB. Please upload a smaller PDF, DOCX, or image.');
+  }
+
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
 
   if (ext === 'docx' || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
     const buffer = await file.arrayBuffer();
     const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+    if (!result.value.trim()) {
+      throw new Error('No readable text found inside this DOCX file.');
+    }
     return { rawText: result.value, fileBase64: '', mimeType: '' };
   }
 
   if (ext === 'txt' || ext === 'md' || file.type.startsWith('text/')) {
     const rawText = await file.text();
+    if (!rawText.trim()) {
+      throw new Error('The uploaded text file is empty.');
+    }
     return { rawText, fileBase64: '', mimeType: '' };
+  }
+
+  const allowedExt = ['pdf', 'png', 'jpg', 'jpeg', 'webp'];
+  if (!allowedExt.includes(ext) && !file.type.startsWith('image/') && file.type !== 'application/pdf') {
+    throw new Error('Unsupported file format. Please upload PDF, DOCX, TXT, PNG, or JPG.');
   }
 
   // PDF or scanned image -> encode as base64 for Gemini multimodal document/OCR understanding
@@ -601,12 +713,19 @@ export async function extractUploadInput(
       const idx = result.indexOf(',');
       resolve(idx >= 0 ? result.slice(idx + 1) : result);
     };
-    reader.onerror = () => reject(reader.error);
+    reader.onerror = () => reject(reader.error || new Error('Failed to read file.'));
     reader.readAsDataURL(file);
   });
 
   const mimeType =
-    file.type || (ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : 'image/jpeg');
+    file.type ||
+    (ext === 'pdf'
+      ? 'application/pdf'
+      : ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+          ? 'image/webp'
+          : 'image/jpeg');
 
   return { rawText: '', fileBase64: base64, mimeType };
 }

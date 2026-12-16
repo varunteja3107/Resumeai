@@ -16,6 +16,7 @@ import {
   deletePortfolioSite,
   savePortfolioSite,
 } from '../lib/firestoreStore';
+import { copyToClipboard, getReadableError } from '../lib/safeUtils';
 import type {
   PortfolioMessageDocument,
   PortfolioSiteDocument,
@@ -82,6 +83,9 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'builder' | 'preview' | 'inbox'>('builder');
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [confirmDeleteSite, setConfirmDeleteSite] = useState(false);
+  const [deletingSite, setDeletingSite] = useState(false);
+  const [deletingMessageId, setDeletingMessageId] = useState('');
 
   const activeResume =
     resumes.find((r) => r.resume_id === selectedResumeId) || resumes[0] || null;
@@ -185,7 +189,7 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
       setStatusMsg('Portfolio headline, bio, and project highlights polished with AI.');
       window.setTimeout(() => setStatusMsg(''), 3000);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'AI polish failed.');
+      setErrorMsg(getReadableError(err, 'AI polish failed.'));
     } finally {
       setAiBusy(false);
     }
@@ -218,16 +222,52 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
       setStatusMsg(isPublished ? 'Portfolio website published and live.' : 'Portfolio saved as draft.');
       window.setTimeout(() => setStatusMsg(''), 3000);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save portfolio.');
+      setErrorMsg(getReadableError(err, 'Failed to save portfolio.'));
     } finally {
       setSaving(false);
     }
   };
 
   const handleCopyUrl = async () => {
-    await navigator.clipboard.writeText(publicUrl);
-    setCopiedUrl(true);
-    window.setTimeout(() => setCopiedUrl(false), 2000);
+    const ok = await copyToClipboard(publicUrl);
+    if (ok) {
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2000);
+    } else {
+      setErrorMsg('Could not copy automatically. Please copy the URL manually.');
+    }
+  };
+
+  const handleDeleteSite = async () => {
+    if (!existingSite) return;
+    setDeletingSite(true);
+    setErrorMsg('');
+    try {
+      await deletePortfolioSite(existingSite.slug);
+      onPortfolioDeleted(existingSite.slug);
+      setConfirmDeleteSite(false);
+      setStatusMsg('Portfolio website unpublished and deleted.');
+      window.setTimeout(() => setStatusMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Failed to delete portfolio site.'));
+    } finally {
+      setDeletingSite(false);
+    }
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    setDeletingMessageId(messageId);
+    setErrorMsg('');
+    try {
+      await deletePortfolioMessage(messageId);
+      onMessageDeleted(messageId);
+      setStatusMsg('Message deleted.');
+      window.setTimeout(() => setStatusMsg(''), 2500);
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Failed to delete message.'));
+    } finally {
+      setDeletingMessageId('');
+    }
   };
 
   return (
@@ -267,11 +307,11 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
       </div>
 
       {/* Sub-Tabs */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         <button
           type="button"
           onClick={() => setActiveSubTab('builder')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold min-h-[40px] ${
+          className={`px-4 py-2 rounded-lg text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 ${
             activeSubTab === 'builder'
               ? 'bg-[#635BFF] text-white'
               : 'bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 text-slate-600 dark:text-slate-300'
@@ -282,7 +322,7 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
         <button
           type="button"
           onClick={() => setActiveSubTab('preview')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold min-h-[40px] ${
+          className={`px-4 py-2 rounded-lg text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 ${
             activeSubTab === 'preview'
               ? 'bg-[#635BFF] text-white'
               : 'bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 text-slate-600 dark:text-slate-300'
@@ -293,7 +333,7 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
         <button
           type="button"
           onClick={() => setActiveSubTab('inbox')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold min-h-[40px] ${
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 ${
             activeSubTab === 'inbox'
               ? 'bg-[#635BFF] text-white'
               : 'bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 text-slate-600 dark:text-slate-300'
@@ -514,18 +554,36 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
               </div>
 
               {existingSite && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void deletePortfolioSite(existingSite.slug).then(() =>
-                      onPortfolioDeleted(existingSite.slug)
-                    )
-                  }
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/50 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Unpublish & Delete Site</span>
-                </button>
+                confirmDeleteSite ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingSite}
+                      onClick={() => void handleDeleteSite()}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-600 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                    >
+                      {deletingSite && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Confirm Delete Site</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingSite}
+                      onClick={() => setConfirmDeleteSite(false)}
+                      className="px-3 py-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteSite(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/50 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Unpublish & Delete Site</span>
+                  </button>
+                )
               )}
             </div>
           </div>
@@ -569,15 +627,16 @@ export const PortfolioGeneratorView: React.FC<PortfolioGeneratorViewProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      void deletePortfolioMessage(m.message_id).then(() =>
-                        onMessageDeleted(m.message_id)
-                      )
-                    }
-                    className="p-2 text-slate-400 hover:text-red-600"
+                    disabled={deletingMessageId === m.message_id}
+                    onClick={() => void handleDeleteMessage(m.message_id)}
+                    className="p-2 text-slate-400 hover:text-red-600 disabled:opacity-50"
                     aria-label="Delete message"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    {deletingMessageId === m.message_id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
                   </button>
                 </div>
               ))}

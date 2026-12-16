@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import {
+  Bot,
+  Briefcase,
+  Calendar,
+  ClipboardList,
   FileText,
   Globe,
   Home,
@@ -8,16 +12,24 @@ import {
   Linkedin,
   Loader2,
   MailCheck,
+  Menu,
   Moon,
   Plus,
+  Settings,
   Sparkles,
   Sun,
   Target,
-  User as UserIcon,
+  Wand2,
+  X,
 } from 'lucide-react';
+import { ApplicationTrackerView } from './components/ApplicationTrackerView';
 import { AuthAndLanding } from './components/AuthAndLanding';
+import { AutoApplyView } from './components/AutoApplyView';
+import { CareerAssistantView } from './components/CareerAssistantView';
 import { CareerToolsView } from './components/CareerToolsView';
 import { DashboardHome } from './components/DashboardHome';
+import { InterviewPrepView } from './components/InterviewPrepView';
+import { JobDiscoveryView } from './components/JobDiscoveryView';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { PortfolioGeneratorView } from './components/PortfolioGeneratorView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -29,37 +41,63 @@ import { UserProfileView } from './components/UserProfileView';
 import { RESUME_TEMPLATES, SAMPLE_CAREER_PROFILE, SAMPLE_RESUME_CONTENT } from './data/templates';
 import { exportResumeToDocx, exportResumeToPdf } from './lib/exportUtils';
 import { auth } from './lib/firebase';
+import { getReadableError } from './lib/safeUtils';
 import {
+  createInterviewScheduleDoc,
+  createJobApplicationDoc,
   createResumeDoc,
   deleteCoverLetterDoc,
+  deleteInterviewScheduleDoc,
+  deleteJobApplicationDoc,
   deleteResumeDoc,
   ensureUserProfile,
   getCareerProfile,
+  getJobPreferences,
   listActivities,
+  listApplicationDocuments,
+  listApplicationHistory,
   listCoverLetters,
+  listInterviewSchedules,
+  listJobApplications,
   listJobMatches,
   listPortfolioMessages,
+  listSavedJobs,
+  listUserJobs,
   listUserPortfolios,
   listUserResumes,
   logActivity,
+  removeSavedJobBookmark,
+  saveApplicationDocument,
   saveCareerProfile,
   saveCoverLetterDoc,
+  saveJobBookmark,
   saveJobMatchDoc,
+  saveJobPreferences,
   toggleResumeShareLink,
+  updateInterviewScheduleDoc,
+  updateJobApplicationDoc,
   updateResumeDoc,
   updateUserProfileRecord,
+  upsertJobDoc,
 } from './lib/firestoreStore';
 import type {
   ActivityLogDocument,
+  ApplicationDocumentRecord,
+  ApplicationHistoryDocument,
   AppView,
   CareerProfileData,
   CoverLetterDocument,
+  InterviewScheduleDocument,
+  JobApplicationDocument,
+  JobDocument,
+  JobListing,
   JobMatchDocument,
+  JobPreferencesDocument,
   PortfolioMessageDocument,
   PortfolioSiteDocument,
   ResumeContent,
   ResumeDocument,
-  ScoreBreakdown,
+  SavedJobDocument,
   TemplateDefinition,
   UserProfile,
 } from './types/resume';
@@ -98,13 +136,66 @@ export default function App() {
   const [portfolios, setPortfolios] = useState<PortfolioSiteDocument[]>([]);
   const [portfolioMessages, setPortfolioMessages] = useState<PortfolioMessageDocument[]>([]);
 
+  const [userJobs, setUserJobs] = useState<JobDocument[]>([]);
+  const [savedJobs, setSavedJobs] = useState<SavedJobDocument[]>([]);
+  const [applications, setApplications] = useState<JobApplicationDocument[]>([]);
+  const [applicationHistory, setApplicationHistory] = useState<ApplicationHistoryDocument[]>([]);
+  const [interviews, setInterviews] = useState<InterviewScheduleDocument[]>([]);
+  const [jobPreferences, setJobPreferences] = useState<JobPreferencesDocument | null>(null);
+  const [applicationDocs, setApplicationDocs] = useState<ApplicationDocumentRecord[]>([]);
+
+  const [autoApplyTargetJob, setAutoApplyTargetJob] = useState<JobListing | null>(null);
+  const [interviewPrepTargetApp, setInterviewPrepTargetApp] = useState<JobApplicationDocument | null>(null);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
   const [view, setView] = useState<AppView>('dashboard');
   const [activeResumeId, setActiveResumeId] = useState<string>('');
   const [verifyNotice, setVerifyNotice] = useState('');
+  const [verifyBusy, setVerifyBusy] = useState<'reload' | 'resend' | ''>('');
+  const [verifyRevision, setVerifyRevision] = useState(0);
+  const [globalError, setGlobalError] = useState('');
+  const [globalSuccess, setGlobalSuccess] = useState('');
+  const [exportBusyId, setExportBusyId] = useState('');
+
+  const showGlobalSuccess = useCallback((msg: string) => {
+    setGlobalSuccess(msg);
+    window.setTimeout(() => setGlobalSuccess(''), 3500);
+  }, []);
+
+  const navigateTo = useCallback((nextView: AppView) => {
+    setGlobalError('');
+    setMobileMoreOpen(false);
+    setView(nextView);
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
+      if (!user) {
+        setUserProfile(null);
+        setCareerProfile(null);
+        setResumes([]);
+        setJobMatches([]);
+        setCoverLetters([]);
+        setActivities([]);
+        setPortfolios([]);
+        setPortfolioMessages([]);
+        setUserJobs([]);
+        setSavedJobs([]);
+        setApplications([]);
+        setApplicationHistory([]);
+        setInterviews([]);
+        setJobPreferences(null);
+        setApplicationDocs([]);
+        setAutoApplyTargetJob(null);
+        setInterviewPrepTargetApp(null);
+        setMobileMoreOpen(false);
+        setActiveResumeId('');
+        setGlobalError('');
+        setGlobalSuccess('');
+        setVerifyNotice('');
+        setView('dashboard');
+      }
       setAuthReady(true);
     });
     return unsub;
@@ -113,23 +204,46 @@ export default function App() {
   const loadWorkspaceData = useCallback(async (user: User) => {
     if (!user.emailVerified) return;
     setDataLoading(true);
+    setGlobalError('');
     try {
-      const [uProf, cProf, resList, matchList, clList, actList, portList, msgList] =
-        await Promise.all([
-          ensureUserProfile(
-            user.uid,
-            user.displayName || user.email?.split('@')[0] || 'Resumify Member',
-            user.email || '',
-            user.photoURL || ''
-          ),
-          getCareerProfile(user.uid),
-          listUserResumes(user.uid),
-          listJobMatches(user.uid),
-          listCoverLetters(user.uid),
-          listActivities(user.uid),
-          listUserPortfolios(user.uid),
-          listPortfolioMessages(user.uid),
-        ]);
+      const [
+        uProf,
+        cProf,
+        resList,
+        matchList,
+        clList,
+        actList,
+        portList,
+        msgList,
+        jobsList,
+        savedJobsList,
+        appsList,
+        historyList,
+        intList,
+        prefsDoc,
+        docsList,
+      ] = await Promise.all([
+        ensureUserProfile(
+          user.uid,
+          user.displayName || user.email?.split('@')[0] || 'Resumify Member',
+          user.email || '',
+          user.photoURL || ''
+        ),
+        getCareerProfile(user.uid),
+        listUserResumes(user.uid),
+        listJobMatches(user.uid),
+        listCoverLetters(user.uid),
+        listActivities(user.uid),
+        listUserPortfolios(user.uid),
+        listPortfolioMessages(user.uid),
+        listUserJobs(user.uid),
+        listSavedJobs(user.uid),
+        listJobApplications(user.uid),
+        listApplicationHistory(user.uid),
+        listInterviewSchedules(user.uid),
+        getJobPreferences(user.uid),
+        listApplicationDocuments(user.uid),
+      ]);
 
       setUserProfile(uProf);
       setCareerProfile(cProf);
@@ -139,19 +253,26 @@ export default function App() {
       setActivities(actList);
       setPortfolios(portList);
       setPortfolioMessages(msgList);
-      if (resList.length > 0 && !activeResumeId) {
-        setActiveResumeId(resList[0].resume_id);
-      }
+      setUserJobs(jobsList);
+      setSavedJobs(savedJobsList);
+      setApplications(appsList);
+      setApplicationHistory(historyList);
+      setInterviews(intList);
+      setJobPreferences(prefsDoc);
+      setApplicationDocs(docsList);
+      setActiveResumeId((prev) => prev || resList[0]?.resume_id || '');
+    } catch (err) {
+      setGlobalError(getReadableError(err, 'Failed to load workspace data. Please refresh and try again.'));
     } finally {
       setDataLoading(false);
     }
-  }, [activeResumeId]);
+  }, []);
 
   useEffect(() => {
     if (authReady && firebaseUser && firebaseUser.emailVerified) {
       void loadWorkspaceData(firebaseUser);
     }
-  }, [authReady, firebaseUser, loadWorkspaceData]);
+  }, [authReady, firebaseUser, firebaseUser?.emailVerified, verifyRevision, loadWorkspaceData]);
 
   // Public standalone routes (shared resume or hosted personal portfolio)
   if (portfolioParam) {
@@ -198,28 +319,48 @@ export default function App() {
           <div className="flex flex-col gap-2.5 pt-2">
             <button
               type="button"
+              disabled={verifyBusy !== ''}
               onClick={async () => {
-                await firebaseUser.reload();
-                if (auth.currentUser?.emailVerified) {
-                  setFirebaseUser({ ...auth.currentUser } as User);
-                  void loadWorkspaceData(auth.currentUser);
-                } else {
-                  setVerifyNotice('Email not verified yet. Check your spam folder or resend below.');
+                setVerifyBusy('reload');
+                setVerifyNotice('');
+                try {
+                  await firebaseUser.reload();
+                  if (auth.currentUser?.emailVerified) {
+                    setFirebaseUser(auth.currentUser);
+                    setVerifyRevision((n) => n + 1);
+                  } else {
+                    setVerifyNotice('Email not verified yet. Check your spam folder or resend below.');
+                  }
+                } catch (err) {
+                  setVerifyNotice(getReadableError(err, 'Could not refresh verification status.'));
+                } finally {
+                  setVerifyBusy('');
                 }
               }}
-              className="w-full rounded-xl bg-[#635BFF] py-2.5 text-sm font-semibold text-white hover:bg-[#5249F5] min-h-[44px]"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#635BFF] py-2.5 text-sm font-semibold text-white hover:bg-[#5249F5] disabled:opacity-60 min-h-[44px]"
             >
-              I Verified My Email — Continue
+              {verifyBusy === 'reload' && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>I Verified My Email — Continue</span>
             </button>
             <button
               type="button"
+              disabled={verifyBusy !== ''}
               onClick={async () => {
-                await sendEmailVerification(firebaseUser);
-                setVerifyNotice('Verification email resent.');
+                setVerifyBusy('resend');
+                setVerifyNotice('');
+                try {
+                  await sendEmailVerification(firebaseUser);
+                  setVerifyNotice('Verification email resent.');
+                } catch (err) {
+                  setVerifyNotice(getReadableError(err, 'Could not resend verification email.'));
+                } finally {
+                  setVerifyBusy('');
+                }
               }}
-              className="w-full rounded-xl border border-[#E5E7EB] dark:border-slate-700 py-2.5 text-sm font-medium min-h-[44px]"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#E5E7EB] dark:border-slate-700 py-2.5 text-sm font-medium disabled:opacity-60 min-h-[44px]"
             >
-              Resend Verification Email
+              {verifyBusy === 'resend' && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Resend Verification Email</span>
             </button>
             <button
               type="button"
@@ -245,129 +386,175 @@ export default function App() {
       ? savedTemplateIds.filter((id) => id !== templateId)
       : [...savedTemplateIds, templateId];
     setUserProfile((prev) => (prev ? { ...prev, saved_templates: next } : prev));
-    await updateUserProfileRecord(uid, { saved_templates: next });
+    try {
+      await updateUserProfileRecord(uid, { saved_templates: next });
+    } catch (err) {
+      setUserProfile((prev) => (prev ? { ...prev, saved_templates: savedTemplateIds } : prev));
+      setGlobalError(getReadableError(err, 'Could not update saved templates.'));
+    }
   };
 
   const handleUseTemplate = async (template: TemplateDefinition) => {
-    if (activeResume) {
-      const updatedContent: ResumeContent = {
-        ...activeResume.resume_content,
-        styleConfig: {
-          ...activeResume.resume_content.styleConfig,
-          accentColor: template.defaultAccent,
-          fontFamily: template.defaultFont,
-          layout: template.layout,
-        },
-      };
-      await updateResumeDoc(activeResume.resume_id, {
-        template_id: template.template_id,
-        resume_content: updatedContent,
-      });
-      setResumes((prev) =>
-        prev.map((r) =>
-          r.resume_id === activeResume.resume_id
-            ? {
-                ...r,
-                template_id: template.template_id,
-                resume_content: updatedContent,
-                updated_at: new Date().toISOString(),
-              }
-            : r
-        )
-      );
-      setView('editor');
-    } else {
-      const created = await createResumeDoc(uid, {
-        resume_title: `${template.template_name} Resume`,
-        resume_version_type: 'modern',
-        template_id: template.template_id,
-        resume_content: {
-          ...SAMPLE_RESUME_CONTENT,
-          personalInfo: {
-            ...SAMPLE_RESUME_CONTENT.personalInfo,
-            fullName: userProfile?.name || firebaseUser.displayName || 'Your Name',
-            email: firebaseUser.email || '',
-          },
+    setGlobalError('');
+    try {
+      if (activeResume) {
+        const updatedContent: ResumeContent = {
+          ...activeResume.resume_content,
           styleConfig: {
+            ...activeResume.resume_content.styleConfig,
             accentColor: template.defaultAccent,
             fontFamily: template.defaultFont,
-            density: 'balanced',
             layout: template.layout,
           },
-        },
-        ats_score: 85,
-        score_breakdown: {
-          overall: 85,
-          ats: 87,
-          keywords: 82,
-          formatting: 90,
-          content: 84,
-          skills: 84,
-        },
-      });
-      setResumes((prev) => [created, ...prev]);
-      setActiveResumeId(created.resume_id);
-      setView('editor');
+        };
+        await updateResumeDoc(activeResume.resume_id, {
+          template_id: template.template_id,
+          resume_content: updatedContent,
+        });
+        setResumes((prev) =>
+          prev.map((r) =>
+            r.resume_id === activeResume.resume_id
+              ? {
+                  ...r,
+                  template_id: template.template_id,
+                  resume_content: updatedContent,
+                  updated_at: new Date().toISOString(),
+                }
+              : r
+          )
+        );
+        showGlobalSuccess(`Applied "${template.template_name}" template.`);
+        navigateTo('editor');
+      } else {
+        const created = await createResumeDoc(uid, {
+          resume_title: `${template.template_name} Resume`,
+          resume_version_type: 'modern',
+          template_id: template.template_id,
+          resume_content: {
+            ...SAMPLE_RESUME_CONTENT,
+            personalInfo: {
+              ...SAMPLE_RESUME_CONTENT.personalInfo,
+              fullName: userProfile?.name || firebaseUser.displayName || 'Your Name',
+              email: firebaseUser.email || '',
+            },
+            styleConfig: {
+              accentColor: template.defaultAccent,
+              fontFamily: template.defaultFont,
+              density: 'balanced',
+              layout: template.layout,
+            },
+          },
+          ats_score: 85,
+          score_breakdown: {
+            overall: 85,
+            ats: 87,
+            keywords: 82,
+            formatting: 90,
+            content: 84,
+            skills: 84,
+          },
+        });
+        setResumes((prev) => [created, ...prev]);
+        setActiveResumeId(created.resume_id);
+        showGlobalSuccess(`Created resume with "${template.template_name}" template.`);
+        navigateTo('editor');
+      }
+    } catch (err) {
+      setGlobalError(getReadableError(err, 'Could not apply template.'));
     }
   };
 
   const handleCreateSampleResume = async () => {
-    const savedProf = await saveCareerProfile(uid, {
-      ...SAMPLE_CAREER_PROFILE,
-      full_name: userProfile?.name || SAMPLE_CAREER_PROFILE.full_name,
-    });
-    setCareerProfile(savedProf);
+    setGlobalError('');
+    try {
+      const savedProf = await saveCareerProfile(uid, {
+        ...SAMPLE_CAREER_PROFILE,
+        full_name: userProfile?.name || SAMPLE_CAREER_PROFILE.full_name,
+      });
+      setCareerProfile(savedProf);
 
-    const created = await createResumeDoc(uid, {
-      resume_title: 'Senior Software Engineer (Sample)',
-      resume_version_type: 'modern',
-      template_id: 'modern-indigo',
-      resume_content: {
-        ...SAMPLE_RESUME_CONTENT,
-        personalInfo: {
-          ...SAMPLE_RESUME_CONTENT.personalInfo,
-          fullName: userProfile?.name || SAMPLE_RESUME_CONTENT.personalInfo.fullName,
-          email: firebaseUser.email || SAMPLE_RESUME_CONTENT.personalInfo.email,
+      const created = await createResumeDoc(uid, {
+        resume_title: 'Senior Software Engineer (Sample)',
+        resume_version_type: 'modern',
+        template_id: 'modern-indigo',
+        resume_content: {
+          ...SAMPLE_RESUME_CONTENT,
+          personalInfo: {
+            ...SAMPLE_RESUME_CONTENT.personalInfo,
+            fullName: userProfile?.name || SAMPLE_RESUME_CONTENT.personalInfo.fullName,
+            email: firebaseUser.email || SAMPLE_RESUME_CONTENT.personalInfo.email,
+          },
         },
-      },
-      ats_score: 89,
-      score_breakdown: {
-        overall: 89,
-        ats: 91,
-        keywords: 88,
-        formatting: 92,
-        content: 87,
-        skills: 88,
-      },
-    });
-    setResumes((prev) => [created, ...prev]);
-    setActiveResumeId(created.resume_id);
-    const act = await logActivity(uid, 'resume_created', 'Loaded Sample Resume', created.resume_title);
-    if (act) setActivities((prev) => [act, ...prev]);
-    setView('editor');
+        ats_score: 89,
+        score_breakdown: {
+          overall: 89,
+          ats: 91,
+          keywords: 88,
+          formatting: 92,
+          content: 87,
+          skills: 88,
+        },
+      });
+      setResumes((prev) => [created, ...prev]);
+      setActiveResumeId(created.resume_id);
+      const act = await logActivity(uid, 'resume_created', 'Loaded Sample Resume', created.resume_title);
+      if (act) setActivities((prev) => [act, ...prev]);
+      showGlobalSuccess('Sample resume created.');
+      navigateTo('editor');
+    } catch (err) {
+      setGlobalError(getReadableError(err, 'Could not create sample resume.'));
+    }
   };
 
   const handleDuplicateResume = async (source: ResumeDocument) => {
-    const dup = await createResumeDoc(uid, {
-      resume_title: `${source.resume_title} (Copy)`,
-      resume_version_type: source.resume_version_type,
-      template_id: source.template_id,
-      resume_content: source.resume_content,
-      ats_score: source.ats_score,
-      score_breakdown: source.score_breakdown,
-    });
-    setResumes((prev) => [dup, ...prev]);
-    setActiveResumeId(dup.resume_id);
-    const act = await logActivity(uid, 'resume_duplicated', 'Duplicated resume version', dup.resume_title);
-    if (act) setActivities((prev) => [act, ...prev]);
+    setGlobalError('');
+    try {
+      const dup = await createResumeDoc(uid, {
+        resume_title: `${source.resume_title} (Copy)`,
+        resume_version_type: source.resume_version_type,
+        template_id: source.template_id,
+        resume_content: source.resume_content,
+        ats_score: source.ats_score,
+        score_breakdown: source.score_breakdown,
+      });
+      setResumes((prev) => [dup, ...prev]);
+      setActiveResumeId(dup.resume_id);
+      const act = await logActivity(uid, 'resume_duplicated', 'Duplicated resume version', dup.resume_title);
+      if (act) setActivities((prev) => [act, ...prev]);
+      showGlobalSuccess(`Duplicated "${source.resume_title}".`);
+    } catch (err) {
+      setGlobalError(getReadableError(err, 'Could not duplicate resume.'));
+    }
   };
 
   const handleDeleteResume = async (resumeId: string) => {
-    await deleteResumeDoc(resumeId);
-    setResumes((prev) => prev.filter((r) => r.resume_id !== resumeId));
-    if (activeResumeId === resumeId) {
-      setActiveResumeId('');
+    setGlobalError('');
+    try {
+      const target = resumes.find((r) => r.resume_id === resumeId);
+      await deleteResumeDoc(resumeId, target?.share_slug);
+      setResumes((prev) => prev.filter((r) => r.resume_id !== resumeId));
+      if (activeResumeId === resumeId) {
+        setActiveResumeId('');
+      }
+      showGlobalSuccess('Resume deleted.');
+    } catch (err) {
+      setGlobalError(getReadableError(err, 'Could not delete resume.'));
     }
+  };
+
+  const handleToggleSaveJob = async (job: JobListing, savedEntry?: SavedJobDocument) => {
+    if (savedEntry) {
+      await removeSavedJobBookmark(savedEntry.saved_job_id);
+      setSavedJobs((prev) => prev.filter((s) => s.saved_job_id !== savedEntry.saved_job_id));
+      return;
+    }
+    const created = await saveJobBookmark(uid, job);
+    setSavedJobs((prev) => [created, ...prev.filter((s) => s.saved_job_id !== created.saved_job_id)]);
+  };
+
+  const handleOpenAutoApplyWithJob = (job: JobListing) => {
+    setAutoApplyTargetJob(job);
+    navigateTo('auto-apply');
   };
 
   const navItems: Array<{
@@ -377,13 +564,18 @@ export default function App() {
   }> = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
     { id: 'resumes', label: 'My Resumes', icon: FileText },
+    { id: 'jobs', label: 'Find Jobs', icon: Briefcase },
+    { id: 'job-match', label: 'AI Job Matches', icon: Target },
+    { id: 'auto-apply', label: 'AutoApply Assistant', icon: Wand2 },
+    { id: 'tracker', label: 'Application Tracker', icon: ClipboardList },
+    { id: 'cover-letter', label: 'Cover Letters', icon: FileText },
+    { id: 'interview-prep', label: 'Interview Preparation', icon: Calendar },
+    { id: 'career-assistant', label: 'Career Assistant', icon: Bot },
     { id: 'templates', label: 'Templates', icon: Layers },
     { id: 'portfolio', label: 'Portfolio Site', icon: Globe },
     { id: 'ai-tools', label: 'ATS Score', icon: Sparkles },
-    { id: 'job-match', label: 'Job Match', icon: Target },
-    { id: 'cover-letter', label: 'Cover Letters', icon: FileText },
     { id: 'linkedin', label: 'LinkedIn', icon: Linkedin },
-    { id: 'profile', label: 'Account', icon: UserIcon },
+    { id: 'profile', label: 'Settings', icon: Settings },
   ];
 
   return (
@@ -393,7 +585,7 @@ export default function App() {
         <div className="h-16 px-6 flex items-center justify-between border-b border-[#E5E7EB] dark:border-slate-800">
           <button
             type="button"
-            onClick={() => setView('dashboard')}
+            onClick={() => navigateTo('dashboard')}
             className="font-display text-lg font-bold tracking-tight text-[#111827] dark:text-white whitespace-nowrap"
           >
             Resumify AI
@@ -411,7 +603,7 @@ export default function App() {
         <div className="p-4">
           <button
             type="button"
-            onClick={() => setView('onboarding')}
+            onClick={() => navigateTo('onboarding')}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#635BFF] py-2.5 px-4 text-sm font-semibold text-white hover:bg-[#5249F5] transition-colors min-h-[42px]"
           >
             <Plus className="w-4 h-4" />
@@ -427,7 +619,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setView(item.id)}
+                onClick={() => navigateTo(item.id)}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors min-h-[42px] ${
                   active
                     ? 'bg-[#635BFF]/10 text-[#635BFF] font-semibold'
@@ -445,7 +637,7 @@ export default function App() {
           <PWAInstallButton />
           <button
             type="button"
-            onClick={() => setView('profile')}
+            onClick={() => navigateTo('profile')}
             className="w-full flex items-center gap-3 text-left p-1.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             <img
@@ -472,7 +664,7 @@ export default function App() {
       <header className="no-print md:hidden sticky top-0 z-30 h-13 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#E5E7EB] dark:border-slate-800 px-4 flex items-center justify-between">
         <button
           type="button"
-          onClick={() => setView('dashboard')}
+          onClick={() => navigateTo('dashboard')}
           className="font-display text-base font-bold text-[#111827] dark:text-white"
         >
           Resumify AI
@@ -489,7 +681,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setView('profile')}
+            onClick={() => navigateTo('profile')}
             className="p-1"
             aria-label="Account"
           >
@@ -510,6 +702,23 @@ export default function App() {
       {/* Main Content Viewport */}
       <main className="flex-1 md:pl-64 pb-24 md:pb-12">
         <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+          {globalError && (
+            <div className="no-print mb-5 flex items-center justify-between gap-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+              <span>{globalError}</span>
+              <button
+                type="button"
+                onClick={() => setGlobalError('')}
+                className="text-xs font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          {globalSuccess && (
+            <div className="no-print mb-5 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900 px-4 py-3 text-sm text-teal-800 dark:text-teal-200">
+              {globalSuccess}
+            </div>
+          )}
           {dataLoading ? (
             <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500">
               <Loader2 className="w-6 h-6 animate-spin text-[#635BFF]" />
@@ -523,14 +732,245 @@ export default function App() {
               activities={activities}
               jobMatches={jobMatches}
               coverLetters={coverLetters}
-              onNavigate={setView}
+              savedJobs={savedJobs}
+              applications={applications}
+              interviews={interviews}
+              onNavigate={navigateTo}
               onOpenResume={(id) => {
                 setActiveResumeId(id);
-                setView('editor');
+                navigateTo('editor');
               }}
               onDuplicateResume={handleDuplicateResume}
               onDeleteResume={handleDeleteResume}
               onCreateSampleResume={handleCreateSampleResume}
+            />
+          ) : view === 'jobs' ? (
+            <JobDiscoveryView
+              resumes={resumes}
+              savedJobs={savedJobs}
+              applications={applications}
+              jobMatches={jobMatches}
+              onToggleSaveJob={handleToggleSaveJob}
+              onImportCustomJob={async (job) => {
+                const stored = await upsertJobDoc(uid, job);
+                setUserJobs((prev) => [stored, ...prev.filter((j) => j.job_id !== stored.job_id)]);
+                const bookmarked = await saveJobBookmark(uid, stored);
+                setSavedJobs((prev) => [bookmarked, ...prev.filter((s) => s.saved_job_id !== bookmarked.saved_job_id)]);
+              }}
+              onSaveDetailedMatch={async (params) => {
+                const saved = await saveJobMatchDoc(uid, params);
+                setJobMatches((prev) => [saved, ...prev]);
+                const act = await logActivity(
+                  uid,
+                  'job_matched',
+                  `Analyzed ${params.job_title}`,
+                  `Match ${params.match_score}%`
+                );
+                if (act) setActivities((prev) => [act, ...prev]);
+              }}
+              onOpenAutoApply={handleOpenAutoApplyWithJob}
+              onSaveToTracker={async (job) => {
+                const storedJob = await upsertJobDoc(uid, job);
+                setUserJobs((prev) => [storedJob, ...prev.filter((j) => j.job_id !== storedJob.job_id)]);
+                const { application, history } = await createJobApplicationDoc(uid, {
+                  job_id: storedJob.job_id,
+                  company_name: storedJob.company_name,
+                  job_title: storedJob.title,
+                  location: storedJob.location,
+                  work_mode: storedJob.work_mode,
+                  employment_type: storedJob.employment_type,
+                  salary_text: storedJob.salary_text,
+                  apply_url: storedJob.apply_url,
+                  source: storedJob.source,
+                  resume_id: activeResume?.resume_id || '',
+                  resume_title: activeResume?.resume_title || '',
+                  status: 'Saved',
+                  user_approved: false,
+                  historyNote: 'Saved from Find Jobs',
+                });
+                setApplications((prev) => [application, ...prev]);
+                setApplicationHistory((prev) => [history, ...prev]);
+              }}
+              onStartOnboarding={() => navigateTo('onboarding')}
+            />
+          ) : view === 'auto-apply' ? (
+            <AutoApplyView
+              resumes={resumes}
+              savedJobs={savedJobs}
+              userJobs={userJobs}
+              careerProfile={careerProfile}
+              initialJob={autoApplyTargetJob}
+              onNavigate={navigateTo}
+              onStartOnboarding={() => navigateTo('onboarding')}
+              onApproveApplication={async ({
+                job,
+                resume,
+                coverLetterTitle,
+                coverLetterContent,
+                qaAnswers,
+                matchScore,
+                notes,
+                markAsApplied,
+              }) => {
+                const storedJob = await upsertJobDoc(uid, job);
+                setUserJobs((prev) => [storedJob, ...prev.filter((j) => j.job_id !== storedJob.job_id)]);
+
+                const savedLetter = await saveCoverLetterDoc(uid, {
+                  resume_id: resume.resume_id,
+                  title: coverLetterTitle,
+                  target_role: storedJob.title,
+                  company_name: storedJob.company_name,
+                  tone: 'Professional',
+                  content: coverLetterContent,
+                });
+                setCoverLetters((prev) => [savedLetter, ...prev]);
+
+                const nowIso = new Date().toISOString();
+                const { application, history } = await createJobApplicationDoc(uid, {
+                  job_id: storedJob.job_id,
+                  company_name: storedJob.company_name,
+                  job_title: storedJob.title,
+                  location: storedJob.location,
+                  work_mode: storedJob.work_mode,
+                  employment_type: storedJob.employment_type,
+                  salary_text: storedJob.salary_text,
+                  apply_url: storedJob.apply_url,
+                  source: storedJob.source,
+                  resume_id: resume.resume_id,
+                  resume_title: resume.resume_title,
+                  cover_letter_id: savedLetter.letter_id,
+                  status: markAsApplied ? 'Applied' : 'Saved',
+                  match_score: matchScore,
+                  applied_date: markAsApplied ? nowIso.slice(0, 10) : '',
+                  notes,
+                  user_approved: true,
+                  approved_at: nowIso,
+                  qa_answers: qaAnswers,
+                  historyNote: markAsApplied
+                    ? 'User-approved AutoApply packet recorded as Applied'
+                    : 'User-approved AutoApply packet saved',
+                });
+                setApplications((prev) => [application, ...prev]);
+                setApplicationHistory((prev) => [history, ...prev]);
+
+                const qaText = qaAnswers
+                  .map((q) => `Q: ${q.question}\nA: ${q.answer}`)
+                  .join('\n\n');
+                const packetDoc = await saveApplicationDocument(uid, {
+                  application_id: application.application_id,
+                  job_id: storedJob.job_id,
+                  doc_type: 'qa_packet',
+                  title: `AutoApply Q&A Packet — ${storedJob.title}`,
+                  content: qaText || coverLetterContent,
+                });
+                setApplicationDocs((prev) => [packetDoc, ...prev]);
+
+                const act = await logActivity(
+                  uid,
+                  'auto_apply_approved',
+                  `Approved packet for ${storedJob.title}`,
+                  storedJob.company_name
+                );
+                if (act) setActivities((prev) => [act, ...prev]);
+              }}
+            />
+          ) : view === 'tracker' ? (
+            <ApplicationTrackerView
+              applications={applications}
+              history={applicationHistory}
+              documents={applicationDocs}
+              resumes={resumes}
+              careerProfile={careerProfile}
+              onCreateApplication={async (params) => {
+                const { application, history } = await createJobApplicationDoc(uid, {
+                  ...params,
+                  user_approved: true,
+                  approved_at: new Date().toISOString(),
+                });
+                setApplications((prev) => [application, ...prev]);
+                setApplicationHistory((prev) => [history, ...prev]);
+              }}
+              onUpdateApplication={async (appId, updates, previousStage, historyNote) => {
+                const hist = await updateJobApplicationDoc(
+                  uid,
+                  appId,
+                  updates,
+                  previousStage,
+                  historyNote
+                );
+                setApplications((prev) =>
+                  prev.map((a) =>
+                    a.application_id === appId
+                      ? { ...a, ...updates, updated_at: new Date().toISOString() }
+                      : a
+                  )
+                );
+                if (hist) setApplicationHistory((prev) => [hist, ...prev]);
+              }}
+              onDeleteApplication={async (appId) => {
+                await deleteJobApplicationDoc(appId);
+                setApplications((prev) => prev.filter((a) => a.application_id !== appId));
+              }}
+              onSaveFollowUpDocument={async (params) => {
+                const saved = await saveApplicationDocument(uid, {
+                  ...params,
+                  doc_type: 'follow_up_email',
+                });
+                setApplicationDocs((prev) => [saved, ...prev]);
+              }}
+              onScheduleInterviewForApp={(app) => {
+                setInterviewPrepTargetApp(app);
+                navigateTo('interview-prep');
+              }}
+            />
+          ) : view === 'interview-prep' ? (
+            <InterviewPrepView
+              resumes={resumes}
+              applications={applications}
+              interviews={interviews}
+              initialApplication={interviewPrepTargetApp}
+              onCreateInterview={async (params) => {
+                const created = await createInterviewScheduleDoc(uid, params);
+                setInterviews((prev) =>
+                  [...prev, created].sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at))
+                );
+                const act = await logActivity(
+                  uid,
+                  'interview_scheduled',
+                  `Scheduled ${params.round_name}`,
+                  `${params.job_title} at ${params.company_name}`
+                );
+                if (act) setActivities((prev) => [act, ...prev]);
+              }}
+              onUpdateInterview={async (id, updates) => {
+                await updateInterviewScheduleDoc(id, updates);
+                setInterviews((prev) =>
+                  prev.map((i) =>
+                    i.interview_id === id
+                      ? { ...i, ...updates, updated_at: new Date().toISOString() }
+                      : i
+                  )
+                );
+              }}
+              onDeleteInterview={async (id) => {
+                await deleteInterviewScheduleDoc(id);
+                setInterviews((prev) => prev.filter((i) => i.interview_id !== id));
+              }}
+              onStartOnboarding={() => navigateTo('onboarding')}
+            />
+          ) : view === 'career-assistant' ? (
+            <CareerAssistantView
+              resumes={resumes}
+              careerProfile={careerProfile}
+              preferences={jobPreferences}
+              applications={applications}
+              savedJobs={savedJobs}
+              onSavePreferences={async (prefs) => {
+                const saved = await saveJobPreferences(uid, prefs);
+                setJobPreferences(saved);
+              }}
+              onToggleSaveJob={handleToggleSaveJob}
+              onOpenAutoApply={handleOpenAutoApplyWithJob}
             />
           ) : view === 'onboarding' ? (
             <OnboardingWizard
@@ -639,7 +1079,7 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               setActiveResumeId(r.resume_id);
-                              setView('editor');
+                              navigateTo('editor');
                             }}
                             className="flex-1 rounded-lg bg-[#635BFF] py-2 text-xs font-semibold text-white min-h-[38px]"
                           >
@@ -647,17 +1087,35 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => exportResumeToPdf(r.resume_content, r.resume_title)}
+                            onClick={() => {
+                              try {
+                                exportResumeToPdf(r.resume_content, r.resume_title);
+                                showGlobalSuccess('PDF downloaded.');
+                              } catch (err) {
+                                setGlobalError(getReadableError(err, 'Failed to export PDF.'));
+                              }
+                            }}
                             className="px-3 py-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium min-h-[38px]"
                           >
                             PDF
                           </button>
                           <button
                             type="button"
-                            onClick={() => void exportResumeToDocx(r.resume_content, r.resume_title)}
-                            className="px-3 py-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium min-h-[38px]"
+                            disabled={exportBusyId === r.resume_id}
+                            onClick={async () => {
+                              setExportBusyId(r.resume_id);
+                              try {
+                                await exportResumeToDocx(r.resume_content, r.resume_title);
+                                showGlobalSuccess('DOCX downloaded.');
+                              } catch (err) {
+                                setGlobalError(getReadableError(err, 'Failed to export DOCX.'));
+                              } finally {
+                                setExportBusyId('');
+                              }
+                            }}
+                            className="px-3 py-2 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium min-h-[38px] disabled:opacity-60"
                           >
-                            DOCX
+                            {exportBusyId === r.resume_id ? '...' : 'DOCX'}
                           </button>
                         </div>
                       </div>
@@ -736,9 +1194,16 @@ export default function App() {
                       : 'score'
               }
               resumes={resumes}
+              careerProfile={careerProfile}
               jobMatches={jobMatches}
               coverLetters={coverLetters}
+              savedJobs={savedJobs}
+              onSaveCareerProfile={async (profileData) => {
+                const savedProf = await saveCareerProfile(uid, profileData);
+                setCareerProfile(savedProf);
+              }}
               onStartOnboarding={() => setView('onboarding')}
+              onOpenAutoApply={handleOpenAutoApplyWithJob}
               onApplyResumePatch={async (resumeId, updates) => {
                 await updateResumeDoc(resumeId, updates);
                 setResumes((prev) =>
@@ -801,16 +1266,62 @@ export default function App() {
           ) : view === 'profile' ? (
             <UserProfileView
               userProfile={userProfile}
+              careerProfile={careerProfile}
               darkMode={darkMode}
               onToggleDarkMode={() => setDarkMode((d) => !d)}
               onUpdateProfile={async (newName) => {
                 await updateUserProfileRecord(uid, { name: newName });
                 setUserProfile((prev) => (prev ? { ...prev, name: newName } : prev));
               }}
+              onSaveCareerProfile={async (profileData) => {
+                const savedProf = await saveCareerProfile(uid, profileData);
+                setCareerProfile(savedProf);
+              }}
             />
           ) : null}
         </div>
       </main>
+
+      {/* Mobile More Drawer (exposes all job & resume sections cleanly on iOS + Android) */}
+      {mobileMoreOpen && (
+        <div className="no-print md:hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-end">
+          <div className="w-full rounded-t-2xl bg-white dark:bg-slate-900 border-t border-[#E5E7EB] dark:border-slate-800 p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <span className="font-display text-base font-bold text-[#111827] dark:text-white">
+                All Resumify Tools
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="p-2 text-slate-500"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {navItems.map((item) => {
+                const active = view === item.id || (item.id === 'resumes' && view === 'editor');
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className={`flex items-center gap-2.5 px-3 py-3 rounded-xl border text-xs font-semibold text-left ${
+                      active
+                        ? 'border-[#635BFF] bg-[#635BFF]/10 text-[#635BFF]'
+                        : 'border-[#E5E7EB] dark:border-slate-800 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <item.icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation Bar (iOS + Android ergonomic thumb zone) */}
       <nav className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-[#E5E7EB] dark:border-slate-800 pb-safe">
@@ -819,21 +1330,17 @@ export default function App() {
             [
               { id: 'dashboard' as AppView, label: 'Home', icon: Home },
               { id: 'resumes' as AppView, label: 'Resumes', icon: FileText },
-              { id: 'templates' as AppView, label: 'Templates', icon: Layers },
-              { id: 'portfolio' as AppView, label: 'Portfolio', icon: Globe },
-              { id: 'ai-tools' as AppView, label: 'AI Tools', icon: Sparkles },
-            ]
+              { id: 'jobs' as AppView, label: 'Jobs', icon: Briefcase },
+              { id: 'tracker' as AppView, label: 'Tracker', icon: ClipboardList },
+            ] as Array<{ id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }>
           ).map((tab) => {
             const active =
-              view === tab.id ||
-              (tab.id === 'resumes' && view === 'editor') ||
-              (tab.id === 'ai-tools' &&
-                (view === 'job-match' || view === 'cover-letter' || view === 'linkedin'));
+              view === tab.id || (tab.id === 'resumes' && view === 'editor');
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setView(tab.id)}
+                onClick={() => navigateTo(tab.id)}
                 className={`flex flex-col items-center justify-center min-h-[48px] transition-colors ${
                   active ? 'text-[#635BFF]' : 'text-slate-500 dark:text-slate-400'
                 }`}
@@ -843,6 +1350,30 @@ export default function App() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((o) => !o)}
+            className={`flex flex-col items-center justify-center min-h-[48px] transition-colors ${
+              mobileMoreOpen ||
+              [
+                'auto-apply',
+                'job-match',
+                'interview-prep',
+                'career-assistant',
+                'cover-letter',
+                'templates',
+                'portfolio',
+                'ai-tools',
+                'linkedin',
+                'profile',
+              ].includes(view)
+                ? 'text-[#635BFF]'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Menu className="w-5 h-5" />
+            <span className="text-[10px] font-medium mt-1">More</span>
+          </button>
         </div>
       </nav>
 

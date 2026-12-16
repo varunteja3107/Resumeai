@@ -13,30 +13,42 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
-  analyzeJobMatchWithAI,
+  analyzeDetailedJobMatchWithAI,
   generateCoverLetterWithAI,
   optimizeLinkedInWithAI,
   scoreAndImproveResumeWithAI,
-  type JobMatchResult,
+  type DetailedJobMatchResult,
   type LinkedInOptimizationResult,
+  type LinkedInVerificationInfo,
+  type ParsedProfilePayload,
   type ResumeAuditResult,
 } from '../lib/aiClient';
 import { exportCoverLetterToDocx, exportCoverLetterToPdf } from '../lib/exportUtils';
+import { copyToClipboard, getReadableError } from '../lib/safeUtils';
 import type {
+  CareerProfileData,
   CoverLetterDocument,
+  JobListing,
   JobMatchDocument,
   ResumeContent,
   ResumeDocument,
+  SavedJobDocument,
   ScoreBreakdown,
 } from '../types/resume';
+import { LinkedInSyncCard } from './LinkedInSyncCard';
 
 export type CareerToolTab = 'score' | 'job-match' | 'cover-letter' | 'linkedin';
 
 interface CareerToolsViewProps {
   initialTab?: CareerToolTab;
   resumes: ResumeDocument[];
+  careerProfile?: CareerProfileData | null;
   jobMatches: JobMatchDocument[];
   coverLetters: CoverLetterDocument[];
+  savedJobs?: SavedJobDocument[];
+  onSaveCareerProfile?: (
+    profile: Omit<CareerProfileData, 'profile_id' | 'user_id' | 'created_at' | 'updated_at'>
+  ) => Promise<void>;
   onApplyResumePatch: (
     resumeId: string,
     updates: { resume_content?: ResumeContent; ats_score?: number; score_breakdown?: ScoreBreakdown }
@@ -49,6 +61,7 @@ interface CareerToolsViewProps {
   ) => Promise<void>;
   onSaveJobMatch: (params: {
     resume_id: string;
+    job_id?: string;
     job_title: string;
     company_name: string;
     job_description: string;
@@ -56,6 +69,9 @@ interface CareerToolsViewProps {
     matching_skills: string[];
     missing_keywords: string[];
     recommendations: string[];
+    explanation?: string;
+    matched_projects?: string[];
+    matched_experience?: string[];
   }) => Promise<void>;
   onSaveCoverLetter: (params: {
     letter_id?: string;
@@ -67,19 +83,24 @@ interface CareerToolsViewProps {
     content: string;
   }) => Promise<void>;
   onDeleteCoverLetter: (letterId: string) => Promise<void>;
+  onOpenAutoApply?: (job: JobListing) => void;
   onStartOnboarding: () => void;
 }
 
 export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
   initialTab = 'score',
   resumes,
+  careerProfile = null,
   jobMatches,
   coverLetters,
+  savedJobs = [],
+  onSaveCareerProfile,
   onApplyResumePatch,
   onCreateTailoredResume,
   onSaveJobMatch,
   onSaveCoverLetter,
   onDeleteCoverLetter,
+  onOpenAutoApply,
   onStartOnboarding,
 }) => {
   const [tab, setTab] = useState<CareerToolTab>(initialTab);
@@ -94,11 +115,12 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
   const [appliedPatches, setAppliedPatches] = useState<Record<string, boolean>>({});
 
   // Job Match state
+  const [selectedSavedJobId, setSelectedSavedJobId] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [jobDescription, setJobDescription] = useState('');
   const [matchLoading, setMatchLoading] = useState(false);
-  const [matchResult, setMatchResult] = useState<JobMatchResult | null>(null);
+  const [matchResult, setMatchResult] = useState<DetailedJobMatchResult | null>(null);
   const [tailoringBusy, setTailoringBusy] = useState(false);
 
   // Cover Letter state
@@ -118,31 +140,105 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
 
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [busyAction, setBusyAction] = useState('');
 
   const activeResume =
     resumes.find((r) => r.resume_id === selectedResumeId) || resumes[0] || null;
 
   const showStatus = (msg: string) => {
     setStatusMsg(msg);
-    window.setTimeout(() => setStatusMsg(''), 3000);
+    window.setTimeout(() => setStatusMsg(''), 3200);
+  };
+
+  const handleSyncLinkedInToProfile = async (
+    parsed: ParsedProfilePayload,
+    verification: LinkedInVerificationInfo
+  ) => {
+    if (!onSaveCareerProfile) return;
+    await onSaveCareerProfile({
+      linkedin_url: verification.canonicalUrl || parsed.linkedinUrl || careerProfile?.linkedin_url || '',
+      full_name: parsed.fullName || careerProfile?.full_name || '',
+      headline: parsed.headline || careerProfile?.headline || '',
+      summary: parsed.summary || careerProfile?.summary || '',
+      career_preference: careerProfile?.career_preference || 'Software Developer',
+      experience_level: careerProfile?.experience_level || 'Entry Level / Student (0-1 yrs)',
+      target_role: careerProfile?.target_role || parsed.headline || '',
+      education: parsed.education?.length
+        ? parsed.education.map((ed, i) => ({
+            id: `edu-${Date.now()}-${i}`,
+            institution: ed.institution || '',
+            degree: ed.degree || '',
+            field: ed.field || '',
+            startDate: ed.startDate || '',
+            endDate: ed.endDate || '',
+            gpa: ed.gpa || '',
+            highlights: ed.highlights || '',
+          }))
+        : careerProfile?.education || [],
+      experience: parsed.experience?.length
+        ? parsed.experience.map((ex, i) => ({
+            id: `exp-${Date.now()}-${i}`,
+            company: ex.company || '',
+            role: ex.role || '',
+            location: ex.location || '',
+            startDate: ex.startDate || '',
+            endDate: ex.endDate || '',
+            bullets: ex.bullets?.length ? ex.bullets : [''],
+          }))
+        : careerProfile?.experience || [],
+      skills: parsed.skills?.length ? parsed.skills : careerProfile?.skills || [],
+      projects: parsed.projects?.length
+        ? parsed.projects.map((p, i) => ({
+            id: `proj-${Date.now()}-${i}`,
+            name: p.name || '',
+            role: p.role || '',
+            technologies: p.technologies || '',
+            link: p.link || '',
+            bullets: p.bullets?.length ? p.bullets : [''],
+          }))
+        : careerProfile?.projects || [],
+      certifications: parsed.certifications?.length
+        ? parsed.certifications.map((c, i) => ({
+            id: `cert-${Date.now()}-${i}`,
+            name: c.name || '',
+            issuer: c.issuer || '',
+            date: c.date || '',
+          }))
+        : careerProfile?.certifications || [],
+      achievements: parsed.achievements?.length ? parsed.achievements : careerProfile?.achievements || [],
+    });
+    showStatus('Verified LinkedIn details saved to your Career Profile.');
   };
 
   if (!activeResume) {
     return (
-      <div className="rounded-2xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center max-w-xl mx-auto">
-        <h2 className="font-display text-xl font-bold text-[#111827] dark:text-white">
-          Create a resume first to unlock AI Career Tools
-        </h2>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-          ATS scoring, job description matching, tailored cover letters, and LinkedIn optimization analyze your actual resume content.
-        </p>
-        <button
-          type="button"
-          onClick={onStartOnboarding}
-          className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#635BFF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#5249F5] min-h-[44px]"
-        >
-          <span>Create Your First Resume</span>
-        </button>
+      <div className="space-y-6 max-w-3xl mx-auto">
+        <LinkedInSyncCard
+          initialLinkedinUrl={careerProfile?.linkedin_url || ''}
+          candidateNameHint={careerProfile?.full_name || ''}
+          onApplyVerifiedProfile={handleSyncLinkedInToProfile}
+          actionLabel="Verify & Save Profile"
+        />
+        {statusMsg && (
+          <div className="rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900 px-4 py-3 text-sm text-teal-800 dark:text-teal-200">
+            {statusMsg}
+          </div>
+        )}
+        <div className="rounded-2xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
+          <h2 className="font-display text-lg font-bold text-[#111827] dark:text-white">
+            Ready to turn your profile into a resume?
+          </h2>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            Verify your LinkedIn link above to auto-fill your profile details, then generate a tailored ATS resume.
+          </p>
+          <button
+            type="button"
+            onClick={onStartOnboarding}
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#635BFF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#5249F5] min-h-[44px]"
+          >
+            <span>Open Guided Resume Builder</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -163,41 +259,57 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
       });
       showStatus('ATS evaluation completed and saved.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to score resume.');
+      setErrorMsg(getReadableError(err, 'Failed to score resume.'));
     } finally {
       setAuditLoading(false);
     }
   };
 
   const handleApplyWeakSentence = async (idx: number, original: string, improved: string) => {
-    const nextContent: ResumeContent = {
-      ...activeResume.resume_content,
-      summary:
-        activeResume.resume_content.summary === original
-          ? improved
-          : activeResume.resume_content.summary,
-      experience: activeResume.resume_content.experience.map((exp) => ({
-        ...exp,
-        bullets: exp.bullets.map((b) => (b === original ? improved : b)),
-      })),
-      projects: activeResume.resume_content.projects.map((pr) => ({
-        ...pr,
-        bullets: pr.bullets.map((b) => (b === original ? improved : b)),
-      })),
-    };
-    await onApplyResumePatch(activeResume.resume_id, { resume_content: nextContent });
-    setAppliedPatches((p) => ({ ...p, [`sent-${idx}`]: true }));
-    showStatus('Updated resume bullet with improved phrasing.');
+    setBusyAction(`sent-${idx}`);
+    setErrorMsg('');
+    try {
+      const nextContent: ResumeContent = {
+        ...activeResume.resume_content,
+        summary:
+          activeResume.resume_content.summary === original
+            ? improved
+            : activeResume.resume_content.summary,
+        experience: activeResume.resume_content.experience.map((exp) => ({
+          ...exp,
+          bullets: exp.bullets.map((b) => (b === original ? improved : b)),
+        })),
+        projects: activeResume.resume_content.projects.map((pr) => ({
+          ...pr,
+          bullets: pr.bullets.map((b) => (b === original ? improved : b)),
+        })),
+      };
+      await onApplyResumePatch(activeResume.resume_id, { resume_content: nextContent });
+      setAppliedPatches((p) => ({ ...p, [`sent-${idx}`]: true }));
+      showStatus('Updated resume bullet with improved phrasing.');
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Could not apply sentence upgrade.'));
+    } finally {
+      setBusyAction('');
+    }
   };
 
   const handleAddSuggestedSkill = async (skill: string) => {
     if (activeResume.resume_content.skills.includes(skill)) return;
-    const nextContent: ResumeContent = {
-      ...activeResume.resume_content,
-      skills: [...activeResume.resume_content.skills, skill],
-    };
-    await onApplyResumePatch(activeResume.resume_id, { resume_content: nextContent });
-    showStatus(`Added "${skill}" to resume skills.`);
+    setBusyAction(`skill-${skill}`);
+    setErrorMsg('');
+    try {
+      const nextContent: ResumeContent = {
+        ...activeResume.resume_content,
+        skills: [...activeResume.resume_content.skills, skill],
+      };
+      await onApplyResumePatch(activeResume.resume_id, { resume_content: nextContent });
+      showStatus(`Added "${skill}" to resume skills.`);
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Could not add suggested skill.'));
+    } finally {
+      setBusyAction('');
+    }
   };
 
   const handleAnalyzeJobMatch = async () => {
@@ -208,7 +320,7 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
     setMatchLoading(true);
     setErrorMsg('');
     try {
-      const result = await analyzeJobMatchWithAI({
+      const result = await analyzeDetailedJobMatchWithAI({
         resumeContent: activeResume.resume_content,
         jobDescription: jobDescription.trim(),
         jobTitle: jobTitle.trim(),
@@ -217,17 +329,21 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
       setMatchResult(result);
       await onSaveJobMatch({
         resume_id: activeResume.resume_id,
+        job_id: selectedSavedJobId || undefined,
         job_title: jobTitle.trim() || 'Target Role',
         company_name: companyName.trim() || 'Target Company',
         job_description: jobDescription.trim(),
         match_score: result.matchScore,
         matching_skills: result.matchingSkills,
-        missing_keywords: result.missingKeywords,
+        missing_keywords: result.missingSkills,
         recommendations: result.recommendations,
+        explanation: result.explanation,
+        matched_projects: result.matchedProjects,
+        matched_experience: result.matchedExperience,
       });
       showStatus('Job match analysis saved.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Job match analysis failed.');
+      setErrorMsg(getReadableError(err, 'Job match analysis failed.'));
     } finally {
       setMatchLoading(false);
     }
@@ -236,6 +352,7 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
   const handleCreateTailored = async () => {
     if (!matchResult) return;
     setTailoringBusy(true);
+    setErrorMsg('');
     try {
       await onCreateTailoredResume(
         activeResume,
@@ -244,6 +361,8 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
         jobTitle.trim() || 'Target Role'
       );
       showStatus('Created customized resume version and opened in editor.');
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Could not create customized resume.'));
     } finally {
       setTailoringBusy(false);
     }
@@ -277,9 +396,50 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
       });
       showStatus('Cover letter generated and saved.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Cover letter generation failed.');
+      setErrorMsg(getReadableError(err, 'Cover letter generation failed.'));
     } finally {
       setClLoading(false);
+    }
+  };
+
+  const handleSaveCoverLetterEdits = async () => {
+    if (!clContent.trim()) {
+      setErrorMsg('Cover letter content cannot be empty.');
+      return;
+    }
+    setBusyAction('save-cl');
+    setErrorMsg('');
+    try {
+      await onSaveCoverLetter({
+        letter_id: clActiveId,
+        resume_id: activeResume.resume_id,
+        title: clTitle.trim() || 'Cover Letter',
+        target_role: clRole.trim() || 'Target Role',
+        company_name: clCompany.trim(),
+        tone: clTone,
+        content: clContent,
+      });
+      showStatus('Cover letter saved.');
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Failed to save cover letter edits.'));
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleDeleteCoverLetter = async (letterId: string) => {
+    setBusyAction(`del-cl-${letterId}`);
+    setErrorMsg('');
+    try {
+      await onDeleteCoverLetter(letterId);
+      if (clActiveId === letterId) {
+        setClActiveId(undefined);
+      }
+      showStatus('Cover letter deleted.');
+    } catch (err) {
+      setErrorMsg(getReadableError(err, 'Failed to delete cover letter.'));
+    } finally {
+      setBusyAction('');
     }
   };
 
@@ -294,16 +454,20 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
       setLiResult(res);
       showStatus('LinkedIn profile suggestions generated.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'LinkedIn optimization failed.');
+      setErrorMsg(getReadableError(err, 'LinkedIn optimization failed.'));
     } finally {
       setLiLoading(false);
     }
   };
 
   const copyText = async (key: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(''), 2000);
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(''), 2000);
+    } else {
+      setErrorMsg('Clipboard access was blocked by your browser. Please select and copy manually.');
+    }
   };
 
   const scoreObj = auditResult?.scoreBreakdown || activeResume.score_breakdown;
@@ -449,12 +613,22 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
                         <div className="text-xs text-slate-600 dark:text-slate-400">{item.reason}</div>
                         <button
                           type="button"
-                          disabled={appliedPatches[`sent-${idx}`]}
+                          disabled={appliedPatches[`sent-${idx}`] || busyAction === `sent-${idx}`}
                           onClick={() => void handleApplyWeakSentence(idx, item.original, item.improved)}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-[#14B8A6] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{appliedPatches[`sent-${idx}`] ? 'Applied' : 'Apply Improvement'}</span>
+                          {busyAction === `sent-${idx}` ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {appliedPatches[`sent-${idx}`]
+                              ? 'Applied'
+                              : busyAction === `sent-${idx}`
+                                ? 'Applying...'
+                                : 'Apply Improvement'}
+                          </span>
                         </button>
                       </div>
                     ))}
@@ -475,7 +649,7 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
                         <button
                           key={kw}
                           type="button"
-                          disabled={already}
+                          disabled={already || busyAction === `skill-${kw}`}
                           onClick={() => void handleAddSuggestedSkill(kw)}
                           className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                             already
@@ -519,6 +693,32 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
             <h2 className="font-display text-base font-semibold text-[#111827] dark:text-white">
               Compare Resume to Job Description
             </h2>
+            {savedJobs.length > 0 && (
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-500">Load from Saved Jobs</label>
+                <select
+                  value={selectedSavedJobId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedSavedJobId(id);
+                    const found = savedJobs.find((s) => s.job_id === id);
+                    if (found) {
+                      setJobTitle(found.job_title);
+                      setCompanyName(found.company_name);
+                      setJobDescription(found.job_snapshot.description || '');
+                    }
+                  }}
+                  className="w-full rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-950 px-3.5 py-2 text-xs"
+                >
+                  <option value="">-- Optional: Pick a saved job --</option>
+                  {savedJobs.map((s) => (
+                    <option key={s.saved_job_id} value={s.job_id}>
+                      {s.job_title} — {s.company_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 type="text"
@@ -565,14 +765,34 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
               <div className="pt-4 border-t border-[#E5E7EB] dark:border-slate-800 space-y-2">
                 <div className="text-xs font-semibold text-slate-500">Recent Analyses</div>
                 {jobMatches.slice(0, 4).map((m) => (
-                  <div key={m.match_id} className="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                  <button
+                    key={m.match_id}
+                    type="button"
+                    onClick={() => {
+                      setJobTitle(m.job_title);
+                      setCompanyName(m.company_name);
+                      setJobDescription(m.job_description);
+                      setMatchResult({
+                        matchScore: m.match_score,
+                        explanation: m.explanation || '',
+                        matchingSkills: m.matching_skills,
+                        missingSkills: m.missing_keywords,
+                        matchedProjects: m.matched_projects || [],
+                        matchedExperience: m.matched_experience || [],
+                        recommendations: m.recommendations,
+                        tailoredSummary: activeResume.resume_content.summary,
+                        tailoredHeadline: activeResume.resume_content.personalInfo.headline,
+                      });
+                    }}
+                    className="w-full flex items-center justify-between text-xs py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0 text-left hover:text-[#635BFF]"
+                  >
                     <span className="truncate font-medium text-[#111827] dark:text-slate-200">
                       {m.job_title} {m.company_name ? `· ${m.company_name}` : ''}
                     </span>
                     <span className="font-mono font-semibold text-[#635BFF] tabular-nums">
                       {m.match_score}%
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -583,31 +803,70 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
               <div className="h-full flex flex-col items-center justify-center text-center py-12 text-slate-500">
                 <Target className="w-8 h-8 text-slate-300 dark:text-slate-700" />
                 <p className="mt-3 text-sm">
-                  Paste a job description on the left to compute your match score, missing keywords, and tailored summary.
+                  Select a saved job or paste a job description to see your compatibility score, matched projects/experience, and improvement plan.
                 </p>
               </div>
             ) : (
               <>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs text-slate-500">Role Compatibility</div>
                     <div className="font-mono text-3xl font-bold text-[#635BFF] tabular-nums">
-                      {matchResult.matchScore}%
+                      {Math.round(matchResult.matchScore)}%
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={tailoringBusy}
-                    onClick={() => void handleCreateTailored()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#14B8A6] px-4 py-2.5 text-xs font-semibold text-white hover:opacity-90 min-h-[42px]"
-                  >
-                    <Wand2 className="w-3.5 h-3.5" />
-                    <span>{tailoringBusy ? 'Creating...' : 'Create Customized Resume'}</span>
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    {onOpenAutoApply && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenAutoApply({
+                            job_id: selectedSavedJobId || `match_${Date.now()}`,
+                            title: jobTitle.trim() || 'Target Role',
+                            company_name: companyName.trim() || 'Target Company',
+                            company_logo: '',
+                            location: 'Remote',
+                            work_mode: 'remote',
+                            employment_type: 'full-time',
+                            experience_level: 'any',
+                            salary_min: null,
+                            salary_max: null,
+                            salary_currency: 'USD',
+                            salary_text: '',
+                            skills: matchResult.matchingSkills,
+                            description: jobDescription.trim(),
+                            requirements: [],
+                            apply_url: '',
+                            source: 'Manual Import',
+                            posted_at: new Date().toISOString(),
+                            is_remote: true,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#635BFF] px-3.5 py-2 text-xs font-semibold text-[#635BFF] hover:bg-[#635BFF]/10 min-h-[40px]"
+                      >
+                        <span>Prepare AutoApply</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={tailoringBusy}
+                      onClick={() => void handleCreateTailored()}
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#14B8A6] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 min-h-[40px]"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      <span>{tailoringBusy ? 'Creating...' : 'Create Tailored Resume'}</span>
+                    </button>
+                  </div>
                 </div>
 
+                {matchResult.explanation && (
+                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed bg-[#F8FAFC] dark:bg-slate-950 p-3 rounded-lg border border-[#E5E7EB] dark:border-slate-800">
+                    {matchResult.explanation}
+                  </p>
+                )}
+
                 <div>
-                  <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                  <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Matching Skills Found
                   </h4>
                   <p className="text-sm text-teal-700 dark:text-teal-300">
@@ -616,13 +875,34 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
                 </div>
 
                 <div>
-                  <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                    Missing Keywords
+                  <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Missing Skills / Keywords
                   </h4>
                   <p className="text-sm text-amber-700 dark:text-amber-300">
-                    {matchResult.missingKeywords.join(' · ') || 'Great keyword alignment'}
+                    {matchResult.missingSkills.join(' · ') || 'Great keyword alignment'}
                   </p>
                 </div>
+
+                {(matchResult.matchedProjects.length > 0 || matchResult.matchedExperience.length > 0) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 p-3">
+                      <h4 className="text-xs font-semibold text-[#111827] dark:text-white mb-1">
+                        Highlighted Projects
+                      </h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        {matchResult.matchedProjects.join(' · ') || 'No direct project overlap'}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 p-3">
+                      <h4 className="text-xs font-semibold text-[#111827] dark:text-white mb-1">
+                        Highlighted Experience
+                      </h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        {matchResult.matchedExperience.join(' · ') || 'No direct role overlap'}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -664,7 +944,7 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
                 placeholder="Target Role (required)"
                 className="w-full rounded-xl border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 text-sm"
               />
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
                   value={clCompany}
@@ -739,11 +1019,16 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void onDeleteCoverLetter(cl.letter_id)}
-                      className="p-2 text-slate-400 hover:text-red-600"
+                      disabled={busyAction === `del-cl-${cl.letter_id}`}
+                      onClick={() => void handleDeleteCoverLetter(cl.letter_id)}
+                      className="p-2 text-slate-400 hover:text-red-600 disabled:opacity-50"
                       aria-label="Delete cover letter"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {busyAction === `del-cl-${cl.letter_id}` ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 ))}
@@ -764,34 +1049,43 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      void onSaveCoverLetter({
-                        letter_id: clActiveId,
-                        resume_id: activeResume.resume_id,
-                        title: clTitle || 'Cover Letter',
-                        target_role: clRole || 'Target Role',
-                        company_name: clCompany,
-                        tone: clTone,
-                        content: clContent,
-                      }).then(() => showStatus('Cover letter saved.'))
-                    }
-                    className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium"
+                    disabled={busyAction === 'save-cl'}
+                    onClick={() => void handleSaveCoverLetterEdits()}
+                    className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium disabled:opacity-50"
                   >
-                    Save Edits
+                    {busyAction === 'save-cl' ? 'Saving...' : 'Save Edits'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => exportCoverLetterToPdf(clTitle || 'cover-letter', clContent)}
+                    onClick={() => {
+                      try {
+                        exportCoverLetterToPdf(clTitle || 'cover-letter', clContent);
+                        showStatus('Cover letter PDF downloaded.');
+                      } catch (err) {
+                        setErrorMsg(getReadableError(err, 'Failed to export cover letter PDF.'));
+                      }
+                    }}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#635BFF] text-white text-xs font-semibold"
                   >
                     <Download className="w-3.5 h-3.5" /> PDF
                   </button>
                   <button
                     type="button"
-                    onClick={() => void exportCoverLetterToDocx(clTitle || 'cover-letter', clContent)}
-                    className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium"
+                    disabled={busyAction === 'docx-cl'}
+                    onClick={async () => {
+                      setBusyAction('docx-cl');
+                      try {
+                        await exportCoverLetterToDocx(clTitle || 'cover-letter', clContent);
+                        showStatus('Cover letter DOCX downloaded.');
+                      } catch (err) {
+                        setErrorMsg(getReadableError(err, 'Failed to export cover letter DOCX.'));
+                      } finally {
+                        setBusyAction('');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 text-xs font-medium disabled:opacity-50"
                   >
-                    DOCX
+                    {busyAction === 'docx-cl' ? '...' : 'DOCX'}
                   </button>
                 </div>
               )}
@@ -808,9 +1102,20 @@ export const CareerToolsView: React.FC<CareerToolsViewProps> = ({
         </div>
       )}
 
-      {/* TAB D: LINKEDIN PROFILE OPTIMIZER */}
+      {/* TAB D: LINKEDIN PROFILE VERIFIER & OPTIMIZER */}
       {tab === 'linkedin' && (
         <div className="space-y-6">
+          <LinkedInSyncCard
+            initialLinkedinUrl={
+              careerProfile?.linkedin_url || activeResume.resume_content.personalInfo.linkedinUrl || ''
+            }
+            candidateNameHint={
+              careerProfile?.full_name || activeResume.resume_content.personalInfo.fullName || ''
+            }
+            onApplyVerifiedProfile={handleSyncLinkedInToProfile}
+            actionLabel="Verify & Auto-Fill Profile"
+          />
+
           <div className="rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="font-display text-base font-semibold text-[#111827] dark:text-white">
