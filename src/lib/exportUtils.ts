@@ -672,18 +672,18 @@ export async function exportCoverLetterToDocx(title: string, content: string) {
   triggerBlobDownload(blob, `${safe}.docx`);
 }
 
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_TEXT_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_BINARY_UPLOAD_BYTES = 3 * 1024 * 1024;
 
 export async function extractUploadInput(
   file: File
 ): Promise<{ rawText: string; fileBase64: string; mimeType: string }> {
-  if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error('File is larger than 10 MB. Please upload a smaller PDF, DOCX, or image.');
-  }
-
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
 
   if (ext === 'docx' || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+    if (file.size > MAX_TEXT_UPLOAD_BYTES) {
+      throw new Error('DOCX file is larger than 10 MB. Please upload a smaller document.');
+    }
     const buffer = await file.arrayBuffer();
     const result = await mammoth.extractRawText({ arrayBuffer: buffer });
     if (!result.value.trim()) {
@@ -693,6 +693,9 @@ export async function extractUploadInput(
   }
 
   if (ext === 'txt' || ext === 'md' || file.type.startsWith('text/')) {
+    if (file.size > MAX_TEXT_UPLOAD_BYTES) {
+      throw new Error('Text file is larger than 10 MB. Please upload a smaller file.');
+    }
     const rawText = await file.text();
     if (!rawText.trim()) {
       throw new Error('The uploaded text file is empty.');
@@ -703,6 +706,12 @@ export async function extractUploadInput(
   const allowedExt = ['pdf', 'png', 'jpg', 'jpeg', 'webp'];
   if (!allowedExt.includes(ext) && !file.type.startsWith('image/') && file.type !== 'application/pdf') {
     throw new Error('Unsupported file format. Please upload PDF, DOCX, TXT, PNG, or JPG.');
+  }
+
+  if (file.size > MAX_BINARY_UPLOAD_BYTES) {
+    throw new Error(
+      'PDF and image uploads must be under 3 MB for serverless processing (or upload DOCX/TXT up to 10 MB).'
+    );
   }
 
   // PDF or scanned image -> encode as base64 for Gemini multimodal document/OCR understanding

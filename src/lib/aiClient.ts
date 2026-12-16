@@ -13,7 +13,7 @@ async function postAi<T>(endpoint: string, body: unknown): Promise<T> {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (res.status === 413) {
-        throw new Error('Uploaded file is too large. Keep files under 10 MB.');
+        throw new Error('Uploaded file exceeds the 4.5 MB serverless limit. Keep PDF or image uploads under 3 MB.');
       }
       throw new Error(
         (data as { error?: string }).error || `AI request failed (${res.status}). Please try again.`
@@ -73,6 +73,10 @@ export interface ParsedProfilePayload {
     date?: string;
   }>;
   achievements: string[];
+  careerPreference?: string;
+  experienceLevel?: string;
+  targetRole?: string;
+  suggestedVersionType?: ResumeVersionType;
 }
 
 export async function parseCareerProfileWithAI(params: {

@@ -40,7 +40,8 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
     (err as { type?: string }).type === 'entity.too.large'
   ) {
     return res.status(413).json({
-      error: 'Uploaded file is too large. Please keep PDF or image uploads under 10 MB.',
+      error:
+        'Uploaded file payload exceeds the 4.5 MB serverless limit. Keep PDF or image uploads under 3 MB, or upload DOCX/TXT.',
     });
   }
   return next(err);
@@ -103,19 +104,56 @@ function parseModelJson<T>(rawText: string | undefined): T {
   }
 }
 
-async function runInteractionWithRetry(
+const PRIMARY_AI_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_AI_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_COOLDOWN_MS = 10 * 60 * 1000;
+let primaryModelCooldownUntil = 0;
+
+function extractErrorStatus(err: unknown): number | null {
+  if (typeof err === 'object' && err !== null) {
+    const record = err as { status?: unknown; statusCode?: unknown; code?: unknown };
+    if (typeof record.status === 'number') return record.status;
+    if (typeof record.statusCode === 'number') return record.statusCode;
+    if (typeof record.code === 'number') return record.code;
+  }
+  return null;
+}
+
+function isQuotaOrModelUnavailableError(err: unknown): boolean {
+  const status = extractErrorStatus(err);
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  return (
+    status === 429 ||
+    status === 404 ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('429') ||
+    lower.includes('rate limit exceeded') ||
+    lower.includes('exceeded your current quota') ||
+    lower.includes('quota') ||
+    lower.includes('model not found') ||
+    lower.includes('not found for api version')
+  );
+}
+
+async function runSingleModelWithRetry(
+  ai: GoogleGenAI,
   params: Parameters<GoogleGenAI['interactions']['create']>[0],
-  maxRetries = 2
+  maxRetries: number
 ) {
-  const ai = getAiClient();
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       return await ai.interactions.create({ ...params, stream: false });
     } catch (err) {
       lastErr = err;
+      const status = extractErrorStatus(err);
       const msg = err instanceof Error ? err.message : String(err);
       const isTransient =
+        status === 503 ||
+        status === 502 ||
+        status === 504 ||
         msg.includes('503') ||
         msg.includes('UNAVAILABLE') ||
         msg.includes('ECONNRESET') ||
@@ -124,29 +162,106 @@ async function runInteractionWithRetry(
       if (!isTransient || attempt === maxRetries) {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, 600 * Math.pow(2, attempt)));
+      await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
     }
   }
   throw lastErr;
 }
 
+async function runInteractionWithRetry(
+  params: Parameters<GoogleGenAI['interactions']['create']>[0],
+  maxRetries = 1
+) {
+  const ai = getAiClient();
+  const hasModel = 'model' in params && typeof params.model === 'string';
+  const requestedModel = hasModel ? (params as { model: string }).model : PRIMARY_AI_MODEL;
+  const preferFallback =
+    requestedModel === PRIMARY_AI_MODEL && Date.now() < primaryModelCooldownUntil;
+  const initialModel = preferFallback ? FALLBACK_AI_MODEL : requestedModel;
+
+  try {
+    return await runSingleModelWithRetry(
+      ai,
+      (hasModel
+        ? { ...params, model: initialModel }
+        : params) as Parameters<GoogleGenAI['interactions']['create']>[0],
+      maxRetries
+    );
+  } catch (err) {
+    if (hasModel && initialModel === PRIMARY_AI_MODEL && isQuotaOrModelUnavailableError(err)) {
+      primaryModelCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+      console.warn(
+        `[Resumify AI] ${PRIMARY_AI_MODEL} quota/availability issue; falling back to ${FALLBACK_AI_MODEL}.`
+      );
+      return await runSingleModelWithRetry(
+        ai,
+        { ...params, model: FALLBACK_AI_MODEL } as Parameters<GoogleGenAI['interactions']['create']>[0],
+        maxRetries
+      );
+    }
+    throw err;
+  }
+}
+
 function handleAiError(res: express.Response, err: unknown, fallbackMsg: string) {
   console.error('[Resumify AI Error]', err);
+  const status = extractErrorStatus(err);
   const message = err instanceof Error ? err.message : String(err);
-  if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED')) {
-    return res.status(403).json({
-      error: 'Gemini API key is missing or invalid. Please check Settings > Secrets.',
+  const lower = message.toLowerCase();
+
+  if (message.includes('GOOGLE_GENAI_API_KEY is not configured')) {
+    return res.status(500).json({ error: message });
+  }
+  if (
+    status === 401 ||
+    message.includes('UNAUTHENTICATED') ||
+    lower.includes('invalid authentication credentials')
+  ) {
+    return res.status(401).json({
+      error:
+        'Gemini API authentication failed (401). Verify GOOGLE_GENAI_API_KEY in your server environment.',
     });
   }
   if (
+    status === 403 ||
+    message.includes('API_KEY_INVALID') ||
+    message.includes('PERMISSION_DENIED') ||
+    lower.includes('api key not valid')
+  ) {
+    return res.status(403).json({
+      error:
+        'Gemini API key is invalid or lacks permission (403). Check GOOGLE_GENAI_API_KEY in your environment settings.',
+    });
+  }
+  if (
+    status === 404 ||
+    message.includes('NOT_FOUND') ||
+    lower.includes('model not found') ||
+    lower.includes('not found for api version')
+  ) {
+    return res.status(404).json({
+      error: 'Configured Gemini model is unavailable or not found (404).',
+    });
+  }
+  if (
+    status === 429 ||
     message.includes('RESOURCE_EXHAUSTED') ||
     message.includes('429') ||
-    message.toLowerCase().includes('rate limit exceeded') ||
-    message.toLowerCase().includes('exceeded your current quota')
+    lower.includes('rate limit exceeded') ||
+    lower.includes('exceeded your current quota')
   ) {
     return res.status(429).json({
       error:
-        'AI rate limit or daily free-tier quota reached for the configured Gemini API key. Please wait a moment and try again, or review your key in Settings > Secrets.',
+        'AI rate limit or daily free-tier quota reached for GOOGLE_GENAI_API_KEY (429). Please wait a moment and try again.',
+    });
+  }
+  if (
+    status === 400 ||
+    message.includes('INVALID_ARGUMENT') ||
+    lower.includes('invalid argument')
+  ) {
+    return res.status(400).json({
+      error: message || 'Invalid input sent to Gemini API (400).',
     });
   }
   return res.status(500).json({ error: message || fallbackMsg });
@@ -204,7 +319,11 @@ Context provided by user:
 User-provided background text / resume content:
 ${rawText || '(See attached document/image)'}
 
-Extract ONLY factual information explicitly stated in the user's input or attached document. Leave fields empty arrays or empty strings if not present. Do not invent employers, degrees, dates, or metrics.`;
+Extract ONLY factual information explicitly stated in the user's input or attached document.
+Rules:
+1. Always populate "summary" with a crisp, factual 2-4 sentence background overview suitable for a candidate's profile background: preserve their written summary/objective if present, or synthesize strictly from their verified roles, degrees, projects, certifications, and skills found in the document.
+2. Infer "careerPreference", "experienceLevel", "targetRole", and "suggestedVersionType" strictly from the factual history present in the document.
+3. Leave fields empty arrays or empty strings if not present. Do not invent employers, degrees, dates, or metrics.`;
 
     const inputParts: Array<Record<string, unknown>> = [];
     if (fileBase64 && mimeType) {
@@ -302,8 +421,37 @@ Extract ONLY factual information explicitly stated in the user's input or attach
               },
             },
             achievements: { type: 'array', items: { type: 'string' } },
+            careerPreference: {
+              type: 'string',
+              enum: [
+                'Student / Fresher',
+                'Software Developer',
+                'AI/ML Engineer',
+                'Data Analyst',
+                'Cybersecurity Engineer',
+                'Web Developer',
+                'Cloud Engineer',
+                'Internship Applicant',
+                'Experienced Professional',
+              ],
+            },
+            experienceLevel: {
+              type: 'string',
+              enum: [
+                'Entry Level / Student (0-1 yrs)',
+                'Early Career (1-3 yrs)',
+                'Mid-Level (3-6 yrs)',
+                'Senior / Lead (6-10 yrs)',
+                'Staff / Executive (10+ yrs)',
+              ],
+            },
+            targetRole: { type: 'string' },
+            suggestedVersionType: {
+              type: 'string',
+              enum: ['ats', 'modern', 'fresher', 'technical', 'academic', 'internship', 'experienced'],
+            },
           },
-          required: ['fullName', 'headline', 'summary', 'education', 'experience', 'skills', 'projects', 'certifications', 'achievements'],
+          required: ['fullName', 'headline', 'summary', 'education', 'experience', 'skills', 'projects', 'certifications', 'achievements', 'careerPreference', 'experienceLevel', 'targetRole', 'suggestedVersionType'],
         },
       },
     });
@@ -1292,6 +1440,23 @@ Instructions:
    - Skills and Achievements/Awards
 3. CRITICAL: If the profile is private, unindexed, or ambiguous with another person having a different LinkedIn URL, explicitly state that those sections could not be verified publicly. NEVER invent or guess details.`;
 
+  const shouldPropagateLinkedInSearchError = (err: unknown) => {
+    const status = extractErrorStatus(err);
+    const msg = err instanceof Error ? err.message : String(err);
+    return (
+      status === 401 ||
+      status === 403 ||
+      status === 429 ||
+      msg.includes('429') ||
+      msg.includes('RESOURCE_EXHAUSTED') ||
+      msg.includes('API_KEY_INVALID') ||
+      msg.includes('PERMISSION_DENIED') ||
+      msg.includes('UNAUTHENTICATED') ||
+      msg.includes('GOOGLE_GENAI_API_KEY is not configured') ||
+      msg.toLowerCase().includes('quota')
+    );
+  };
+
   let interaction: Awaited<ReturnType<typeof runInteractionWithRetry>> | null = null;
   try {
     interaction = await runInteractionWithRetry({
@@ -1301,14 +1466,7 @@ Instructions:
       store: false,
     }, 0);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (
-      msg.includes('429') ||
-      msg.includes('RESOURCE_EXHAUSTED') ||
-      msg.includes('API_KEY_INVALID') ||
-      msg.includes('PERMISSION_DENIED') ||
-      msg.toLowerCase().includes('quota')
-    ) {
+    if (shouldPropagateLinkedInSearchError(err)) {
       throw err;
     }
     try {
@@ -1319,14 +1477,7 @@ Instructions:
         store: false,
       }, 0);
     } catch (innerErr) {
-      const innerMsg = innerErr instanceof Error ? innerErr.message : String(innerErr);
-      if (
-        innerMsg.includes('429') ||
-        innerMsg.includes('RESOURCE_EXHAUSTED') ||
-        innerMsg.includes('API_KEY_INVALID') ||
-        innerMsg.includes('PERMISSION_DENIED') ||
-        innerMsg.toLowerCase().includes('quota')
-      ) {
+      if (shouldPropagateLinkedInSearchError(innerErr)) {
         throw innerErr;
       }
       return { groundedSummary: '', sources: [] };
@@ -1504,6 +1655,35 @@ STRICT EXTRACTION RULES:
               },
             },
             achievements: { type: 'array', items: { type: 'string' } },
+            careerPreference: {
+              type: 'string',
+              enum: [
+                'Student / Fresher',
+                'Software Developer',
+                'AI/ML Engineer',
+                'Data Analyst',
+                'Cybersecurity Engineer',
+                'Web Developer',
+                'Cloud Engineer',
+                'Internship Applicant',
+                'Experienced Professional',
+              ],
+            },
+            experienceLevel: {
+              type: 'string',
+              enum: [
+                'Entry Level / Student (0-1 yrs)',
+                'Early Career (1-3 yrs)',
+                'Mid-Level (3-6 yrs)',
+                'Senior / Lead (6-10 yrs)',
+                'Staff / Executive (10+ yrs)',
+              ],
+            },
+            targetRole: { type: 'string' },
+            suggestedVersionType: {
+              type: 'string',
+              enum: ['ats', 'modern', 'fresher', 'technical', 'academic', 'internship', 'experienced'],
+            },
           },
           required: [
             'fullName',
@@ -1516,6 +1696,10 @@ STRICT EXTRACTION RULES:
             'projects',
             'certifications',
             'achievements',
+            'careerPreference',
+            'experienceLevel',
+            'targetRole',
+            'suggestedVersionType',
           ],
         },
       },
@@ -1641,7 +1825,7 @@ app.get(['/.well-known/assetlinks.json', '/api/assetlinks'], (_req, res) => {
 });
 
 // Explicit JSON 404 for unknown API endpoints
-app.all('/api/*', (_req, res) => {
+app.all(['/api', '/api/*'], (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });
 

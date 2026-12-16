@@ -147,7 +147,97 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [aiNote, setAiNote] = useState('');
 
-  const applyParsedProfileToFields = (parsed: ParsedProfilePayload) => {
+  const [autoFillSummary, setAutoFillSummary] = useState<{
+    fileName: string;
+    counts: { experience: number; education: number; projects: number; certifications: number; skills: number };
+    filledCareerTrack: string;
+  } | null>(null);
+
+  const buildFactualFallbackSummary = (parsed: ParsedProfilePayload): string => {
+    const parts: string[] = [];
+    if (parsed.headline) parts.push(parsed.headline.trim());
+    if (parsed.education?.length) {
+      const ed = parsed.education[0];
+      const edText = [ed.degree, ed.field, ed.institution].filter(Boolean).join(' — ');
+      if (edText) parts.push(`Education: ${edText}${ed.endDate ? ` (${ed.endDate})` : ''}.`);
+    }
+    if (parsed.experience?.length) {
+      const expSummary = parsed.experience
+        .slice(0, 3)
+        .map((ex) => [ex.role, ex.company].filter(Boolean).join(' at '))
+        .filter(Boolean)
+        .join('; ');
+      if (expSummary) parts.push(`Experience: ${expSummary}.`);
+    }
+    if (parsed.projects?.length) {
+      const projNames = parsed.projects
+        .slice(0, 3)
+        .map((p) => p.name)
+        .filter(Boolean)
+        .join(', ');
+      if (projNames) parts.push(`Key projects: ${projNames}.`);
+    }
+    if (parsed.certifications?.length) {
+      const certNames = parsed.certifications
+        .slice(0, 3)
+        .map((c) => c.name)
+        .filter(Boolean)
+        .join(', ');
+      if (certNames) parts.push(`Certifications: ${certNames}.`);
+    }
+    if (parsed.skills?.length) {
+      parts.push(`Core skills: ${parsed.skills.slice(0, 12).join(', ')}.`);
+    }
+    return parts.join(' ').trim();
+  };
+
+  const inferCareerPreferenceFromParsed = (parsed: ParsedProfilePayload): CareerPreference | null => {
+    if (parsed.careerPreference) {
+      const exact = CAREER_PREFERENCES.find(
+        (pref) => pref.toLowerCase() === parsed.careerPreference!.trim().toLowerCase()
+      );
+      if (exact) return exact;
+    }
+
+    const haystack = [
+      parsed.targetRole,
+      parsed.headline,
+      parsed.summary,
+      ...(parsed.skills || []),
+      ...(parsed.experience || []).map((e) => e.role),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+
+    if (/machine learning|ml engineer|\bai\b|deep learning|pytorch|tensorflow|llm/i.test(haystack)) {
+      return 'AI/ML Engineer';
+    }
+    if (/cybersecurity|infosec|penetration|soc analyst|security engineer/i.test(haystack)) {
+      return 'Cybersecurity Engineer';
+    }
+    if (/data analyst|power bi|tableau|data science|business intelligence/i.test(haystack)) {
+      return 'Data Analyst';
+    }
+    if (/cloud engineer|devops|kubernetes|terraform|aws solutions|azure architect/i.test(haystack)) {
+      return 'Cloud Engineer';
+    }
+    if (/web developer|frontend|react|next\.js|html|css/i.test(haystack)) {
+      return 'Web Developer';
+    }
+    const expCount = parsed.experience?.length || 0;
+    const onlyInternships =
+      expCount > 0 && parsed.experience.every((e) => /\bintern/i.test(e.role || ''));
+    if (onlyInternships) return 'Internship Applicant';
+    if (expCount === 0) return 'Student / Fresher';
+    if (/software|developer|engineer|backend|full[- ]stack/i.test(haystack)) {
+      return 'Software Developer';
+    }
+    if (expCount >= 3) return 'Experienced Professional';
+    return null;
+  };
+
+  const applyParsedProfileToFields = (parsed: ParsedProfilePayload): string => {
     if (parsed.linkedinUrl) setLinkedinUrl(parsed.linkedinUrl);
     if (parsed.fullName) setFullName(parsed.fullName);
     if (parsed.headline) setHeadline(parsed.headline);
@@ -155,7 +245,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     if (parsed.phone) setPhone(parsed.phone);
     if (parsed.location) setLocation(parsed.location);
     if (parsed.website) setWebsite(parsed.website);
-    if (parsed.summary) setAboutText(parsed.summary);
+
+    // Step 3: Background summary
+    const resolvedSummary = parsed.summary?.trim() || buildFactualFallbackSummary(parsed);
+    if (resolvedSummary) {
+      setAboutText(resolvedSummary);
+    }
 
     if (parsed.education?.length) {
       setEducation(
@@ -217,12 +312,137 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     if (parsed.achievements?.length) {
       setAchievementsText(parsed.achievements.join('\n'));
     }
+
+    // Step 5: Career Focus
+    const inferredCareer = inferCareerPreferenceFromParsed(parsed);
+    const activeCareer = inferredCareer || careerPreference;
+    if (inferredCareer) {
+      setCareerPreference(inferredCareer);
+    }
+
+    // Step 6: Experience level, target role, and version format hints
+    if (parsed.experienceLevel) {
+      const matchedLevel = EXPERIENCE_LEVELS.find(
+        (lvl) => lvl.toLowerCase() === parsed.experienceLevel!.trim().toLowerCase()
+      );
+      if (matchedLevel) setExperienceLevel(matchedLevel);
+    }
+    if (parsed.targetRole?.trim()) {
+      setTargetRole(parsed.targetRole.trim());
+    } else if (parsed.headline?.trim() && !targetRole.trim()) {
+      setTargetRole(parsed.headline.trim());
+    }
+    if (
+      parsed.suggestedVersionType &&
+      VERSION_OPTIONS.some((opt) => opt.id === parsed.suggestedVersionType)
+    ) {
+      setVersionType(parsed.suggestedVersionType);
+    }
+
+    return activeCareer;
+  };
+
+  const runProfileAutoFill = async (opts: {
+    rawText: string;
+    fileBase64: string;
+    mimeType: string;
+    fromUpload?: boolean;
+    fileName?: string;
+    advanceToStep4?: boolean;
+  }) => {
+    const combinedText = [
+      linkedinPaste ? `LinkedIn Profile Paste:\n${linkedinPaste}` : '',
+      opts.rawText ? `Uploaded Resume Text:\n${opts.rawText}` : '',
+      !opts.fromUpload && aboutText ? `User Self-Description:\n${aboutText}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    if (!combinedText && !opts.fileBase64 && !linkedinUrl.trim()) {
+      if (opts.advanceToStep4) setStep(4);
+      return;
+    }
+
+    setAnalyzing(true);
+    setErrorMsg('');
+    setAiNote('');
+    try {
+      let parsedProfile: ParsedProfilePayload;
+      if (linkedinUrl.trim()) {
+        const result = await verifyAndAnalyzeLinkedInWithAI({
+          linkedinUrl: linkedinUrl.trim(),
+          rawText: combinedText,
+          fileBase64: opts.fileBase64,
+          mimeType: opts.mimeType,
+          candidateNameHint: fullName.trim() || userName || '',
+        });
+        parsedProfile = result.profile;
+        setLinkedinVerification(result.verification);
+        const selectedCareer = applyParsedProfileToFields(parsedProfile);
+        if (opts.fromUpload) {
+          setAutoFillSummary({
+            fileName: opts.fileName || uploadedFileName || 'Uploaded Resume',
+            counts: {
+              experience: parsedProfile.experience?.length || 0,
+              education: parsedProfile.education?.length || 0,
+              projects: parsedProfile.projects?.length || 0,
+              certifications: parsedProfile.certifications?.length || 0,
+              skills: parsedProfile.skills?.length || 0,
+            },
+            filledCareerTrack: selectedCareer,
+          });
+        }
+        setAiNote(result.verification.statusSummary);
+      } else {
+        parsedProfile = await parseCareerProfileWithAI({
+          rawText: combinedText,
+          fileBase64: opts.fileBase64,
+          mimeType: opts.mimeType,
+          linkedinUrl,
+          careerPreference,
+          experienceLevel,
+          targetRole,
+        });
+        const selectedCareer = applyParsedProfileToFields(parsedProfile);
+        if (opts.fromUpload) {
+          setAutoFillSummary({
+            fileName: opts.fileName || uploadedFileName || 'Uploaded Resume',
+            counts: {
+              experience: parsedProfile.experience?.length || 0,
+              education: parsedProfile.education?.length || 0,
+              projects: parsedProfile.projects?.length || 0,
+              certifications: parsedProfile.certifications?.length || 0,
+              skills: parsedProfile.skills?.length || 0,
+            },
+            filledCareerTrack: selectedCareer,
+          });
+          setAiNote(
+            `Resume parsed! Auto-filled Step 3 (Background), Step 4 (Profile Details), and Step 5 (Career Focus: ${selectedCareer}).`
+          );
+        } else {
+          setAiNote('Profile details extracted and organized across Steps 3–5. Review or refine below.');
+        }
+      }
+
+      if (opts.advanceToStep4) {
+        setStep(4);
+      }
+    } catch (err) {
+      if (opts.fromUpload && opts.rawText.trim() && !aboutText.trim()) {
+        setAboutText(opts.rawText.slice(0, 4000).trim());
+      }
+      setErrorMsg(getReadableError(err, 'AI resume analysis failed.'));
+    } finally {
+      setAnalyzing(false);
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorMsg('');
+    setAiNote('');
+    setAutoFillSummary(null);
     setFileReading(true);
     try {
       const extracted = await extractUploadInput(file);
@@ -230,10 +450,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       setFileRawText(extracted.rawText);
       setFileBase64(extracted.fileBase64);
       setFileMimeType(extracted.mimeType);
+      setFileReading(false);
+
+      await runProfileAutoFill({
+        rawText: extracted.rawText,
+        fileBase64: extracted.fileBase64,
+        mimeType: extracted.mimeType,
+        fromUpload: true,
+        fileName: file.name,
+        advanceToStep4: false,
+      });
     } catch (err) {
       setErrorMsg(getReadableError(err, 'Unable to read uploaded file.'));
     } finally {
       setFileReading(false);
+      e.target.value = '';
     }
   };
 
@@ -276,56 +507,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   };
 
   const handleAnalyzeWithAI = async () => {
-    const combinedText = [
-      linkedinPaste ? `LinkedIn Profile Paste:\n${linkedinPaste}` : '',
-      fileRawText ? `Uploaded Resume Text:\n${fileRawText}` : '',
-      aboutText ? `User Self-Description:\n${aboutText}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    if (!combinedText && !fileBase64 && !linkedinUrl.trim()) {
-      setStep(4);
-      return;
-    }
-
-    setAnalyzing(true);
-    setErrorMsg('');
-    setAiNote('');
-    try {
-      if (linkedinUrl.trim()) {
-        const result = await verifyAndAnalyzeLinkedInWithAI({
-          linkedinUrl: linkedinUrl.trim(),
-          rawText: combinedText,
-          fileBase64,
-          mimeType: fileMimeType,
-          candidateNameHint: fullName.trim() || userName || '',
-        });
-        applyParsedProfileToFields(result.profile);
-        setLinkedinVerification(result.verification);
-        setAiNote(result.verification.statusSummary);
-        setStep(4);
-        return;
-      }
-
-      const parsed = await parseCareerProfileWithAI({
-        rawText: combinedText,
-        fileBase64,
-        mimeType: fileMimeType,
-        linkedinUrl,
-        careerPreference,
-        experienceLevel,
-        targetRole,
-      });
-
-      applyParsedProfileToFields(parsed);
-      setAiNote('Profile details extracted and organized from your materials. Review or add any missing items below.');
-      setStep(4);
-    } catch (err) {
-      setErrorMsg(getReadableError(err, 'AI analysis failed.'));
-    } finally {
-      setAnalyzing(false);
-    }
+    await runProfileAutoFill({
+      rawText: fileRawText,
+      fileBase64,
+      mimeType: fileMimeType,
+      fromUpload: false,
+      advanceToStep4: true,
+    });
   };
 
   const handleGenerateFinalResume = async () => {
@@ -753,21 +941,84 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </div>
             )}
 
+            {analyzing && (
+              <div className="flex items-center gap-2 rounded-xl bg-[#635BFF]/10 border border-[#635BFF]/30 px-4 py-3 text-xs font-medium text-[#635BFF]">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>Analyzing resume &amp; auto-filling Steps 3–5 (Background, Profile Details &amp; Career Focus)...</span>
+              </div>
+            )}
+
             {uploadedFileName && !fileReading && (
-              <div className="flex items-center justify-between rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900 px-4 py-3 text-sm text-teal-900 dark:text-teal-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900 px-4 py-3 text-sm text-teal-900 dark:text-teal-200">
                 <span className="truncate mr-3">Attached: <strong>{uploadedFileName}</strong></span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUploadedFileName('');
-                    setFileRawText('');
-                    setFileBase64('');
-                    setFileMimeType('');
-                  }}
-                  className="text-xs underline shrink-0"
-                >
-                  Remove
-                </button>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    disabled={analyzing}
+                    onClick={() =>
+                      void runProfileAutoFill({
+                        rawText: fileRawText,
+                        fileBase64,
+                        mimeType: fileMimeType,
+                        fromUpload: true,
+                        fileName: uploadedFileName,
+                        advanceToStep4: false,
+                      })
+                    }
+                    className="text-xs font-semibold text-[#635BFF] hover:underline disabled:opacity-60"
+                  >
+                    Re-analyze
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadedFileName('');
+                      setFileRawText('');
+                      setFileBase64('');
+                      setFileMimeType('');
+                      setAutoFillSummary(null);
+                    }}
+                    className="text-xs underline"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {autoFillSummary && !analyzing && (
+              <div className="rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950 p-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#111827] dark:text-white">
+                  <CheckCircle2 className="w-4 h-4 text-[#14B8A6] shrink-0" />
+                  <span>Steps 3–5 auto-filled from {autoFillSummary.fileName}</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Extracted {autoFillSummary.counts.experience} experience roles, {autoFillSummary.counts.education} education entries, {autoFillSummary.counts.projects} projects, {autoFillSummary.counts.certifications} certifications, and {autoFillSummary.counts.skills} skills. Career focus set to <strong>{autoFillSummary.filledCareerTrack}</strong>.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#635BFF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#5249F5]"
+                  >
+                    <span>Review Step 3: Background</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStep(4)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-[#111827] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <span>Jump to Step 4: Details</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStep(5)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-[#111827] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <span>Step 5: {autoFillSummary.filledCareerTrack}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -779,7 +1030,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               Describe your background and career goals
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Write freely in plain language about your roles, projects, education, skills, certifications, and what kind of role you want next. AI will organize and polish it.
+              {autoFillSummary
+                ? 'Your background below was auto-filled from your uploaded resume. Edit anything freely, or click Analyze with AI if you make major edits.'
+                : 'Write freely in plain language about your roles, projects, education, skills, certifications, and what kind of role you want next. AI will organize and polish it.'}
             </p>
             <textarea
               rows={7}
@@ -791,7 +1044,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Click &ldquo;Analyze with AI&rdquo; to auto-fill Step 4 from Steps 1–3.
+                Click &ldquo;Analyze with AI&rdquo; to sync changes into Steps 4 &amp; 5.
               </span>
               <button
                 type="button"

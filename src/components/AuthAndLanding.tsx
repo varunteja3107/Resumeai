@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
 import {
@@ -29,6 +31,34 @@ interface AuthAndLandingProps {
 
 type AuthMode = 'login' | 'signup' | 'forgot';
 
+function formatFirebaseAuthError(err: unknown, fallback: string): string {
+  const code = (err as { code?: string })?.code || '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Domain "${host}" is not authorized in Firebase Authentication. Add "${host}" under Firebase Console > Authentication > Settings > Authorized domains.`;
+    case 'auth/operation-not-allowed':
+      return 'This sign-in provider is disabled in Firebase Console (Authentication > Sign-in method).';
+    case 'auth/popup-closed-by-user':
+      return 'Sign-in window was closed before completing authentication.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in instead.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email or password.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/weak-password':
+      return 'Password should be at least 6 characters.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts detected. Please wait a moment and try again.';
+    default:
+      return err instanceof Error ? err.message : fallback;
+  }
+}
+
 export const AuthAndLanding: React.FC<AuthAndLandingProps> = ({
   darkMode,
   onToggleDarkMode,
@@ -42,6 +72,18 @@ export const AuthAndLanding: React.FC<AuthAndLandingProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void getRedirectResult(auth).catch((err: unknown) => {
+      if (!active) return;
+      setAuthModalOpen(true);
+      setErrorMsg(formatFirebaseAuthError(err, 'Google sign-in redirect failed.'));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const openModal = (mode: AuthMode) => {
     setAuthMode(mode);
@@ -58,8 +100,17 @@ export const AuthAndLanding: React.FC<AuthAndLandingProps> = ({
       await signInWithPopup(auth, googleProvider);
       setAuthModalOpen(false);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      setErrorMsg(msg);
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: unknown) {
+          setErrorMsg(formatFirebaseAuthError(redirectErr, 'Google sign-in failed.'));
+        }
+      } else {
+        setErrorMsg(formatFirebaseAuthError(err, 'Google sign-in failed.'));
+      }
     } finally {
       setLoading(false);
     }
@@ -103,14 +154,8 @@ export const AuthAndLanding: React.FC<AuthAndLandingProps> = ({
         setErrorMsg(
           'Email/Password sign-in is not yet enabled in Firebase Console (Authentication > Sign-in method). You can sign in immediately with Google below.'
         );
-      } else if (code === 'auth/email-already-in-use') {
-        setErrorMsg('An account with this email already exists. Try signing in instead.');
-      } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
-        setErrorMsg('Invalid email or password.');
-      } else if (code === 'auth/weak-password') {
-        setErrorMsg('Password should be at least 6 characters.');
       } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
+        setErrorMsg(formatFirebaseAuthError(err, 'Authentication failed.'));
       }
     } finally {
       setLoading(false);

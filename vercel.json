@@ -4,7 +4,7 @@
   "buildCommand": "npx vite build",
   "outputDirectory": "dist",
   "functions": {
-    "api/**/*.ts": {
+    "api/index.ts": {
       "maxDuration": 60
     }
   },
@@ -27,10 +27,18 @@
   "rewrites": [
     {
       "source": "/.well-known/assetlinks.json",
-      "destination": "/api/assetlinks"
+      "destination": "/api/index?__vpath=assetlinks"
     },
     {
-      "source": "/((?!api/|assets/|src/|manifest\\.webmanifest|sw\\.js|workbox-|pwa-|apple-touch-icon|icon\\.svg|favicon\\.ico).*)",
+      "source": "/api/(.*)",
+      "destination": "/api/index?__vpath=$1"
+    },
+    {
+      "source": "/api",
+      "destination": "/api/index?__vpath="
+    },
+    {
+      "source": "/((?!api(?:/|$)|assets/|src/|manifest\\.webmanifest|sw\\.js|workbox-|pwa-|apple-touch-icon|icon\\.svg|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]
